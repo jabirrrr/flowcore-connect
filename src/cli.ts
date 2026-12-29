@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * npx flowcore-connect init: puts the key into .env and one line into the start file of an Express app.
- * npx flowcore-connect read: tells FlowCore what the code of the app can do.
+ * flowcore-connect init: puts the key into .env and one line into the start file of an Express app.
+ * flowcore-connect read: tells FlowCore what the code of the app can do.
  */
 import { spawnSync } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
@@ -29,6 +29,7 @@ import { reasonIn } from './log.js';
 import {
   checkAddress,
   isEnvironment,
+  ownAddress,
   ownVersion,
   projectFolder,
   readPackage,
@@ -36,16 +37,21 @@ import {
 } from './project.js';
 import { ENVIRONMENTS, KEY_PATTERN, printable, PROTOCOL } from './protocol.js';
 
+/** npm 12 takes a package from a web address only when it is told to. Older ones have nothing against it. */
+const ALLOW = '--allow-remote=root';
+/** For an app without the package. The name alone would ask npm, where anybody can take it. */
+const FROM_ADDRESS = `npx ${ALLOW} ${ownAddress()}`;
+
 const HELP = `Connects this app to FlowCore.
 
-  npx flowcore-connect init --url <address of FlowCore>
+  ${FROM_ADDRESS} init --url <address of FlowCore>
 
 It asks for the key of your app, shows what it will change, and writes it after your yes. Then it reads
 the code of your app and tells FlowCore what it can do. The code itself never leaves this computer.
 
   npx flowcore-connect read
 
-Reads the code again, after you changed it.
+Reads the code again, after you changed it. This shorter form is for an app that has the package already.
 
   --url          where FlowCore runs, such as https://flowcore.example.com
   --environment  ${ENVIRONMENTS.join(', ')}. A key for another one is refused then
@@ -247,21 +253,57 @@ async function askToWrite(): Promise<boolean> {
   return /^y(es)?$/i.test(answer);
 }
 
-const isInstalled = (folder: string) =>
-  'flowcore-connect' in ((readPackage(folder).dependencies as object | undefined) ?? {});
+/** What the package.json of the app says about this package. */
+const savedAs = (folder: string) =>
+  (readPackage(folder).dependencies as Record<string, unknown> | undefined)?.['flowcore-connect'];
+
+/** The command of the app's package manager that adds a package. */
+function adding(folder: string): string {
+  const has = (file: string) => existsSync(join(folder, file));
+  if (has('pnpm-lock.yaml')) return 'pnpm add';
+  if (has('yarn.lock')) return 'yarn add';
+  return has('bun.lock') || has('bun.lockb') ? 'bun add' : 'npm install';
+}
 
 function install(folder: string): void {
-  const has = (file: string) => existsSync(join(folder, file));
-  const command = has('pnpm-lock.yaml')
-    ? 'pnpm add'
-    : has('yarn.lock')
-      ? 'yarn add'
-      : has('bun.lock') || has('bun.lockb')
-        ? 'bun add'
-        : 'npm install';
-  say(`Installing with: ${command} flowcore-connect`);
-  const { status } = spawnSync(`${command} flowcore-connect`, { cwd: folder, shell: true, stdio: 'inherit' });
+  const add = adding(folder);
+  // With the name in front, because newer versions of yarn want one.
+  const command = `${add} flowcore-connect@${ownAddress()}${add === 'npm install' ? ` ${ALLOW}` : ''}`;
+  say(`Installing with: ${command}`);
+  const { status } = spawnSync(command, { cwd: folder, shell: true, stdio: 'inherit' });
   if (status !== 0) throw new Stop('The package could not be installed. Nothing else was changed');
+}
+
+/**
+ * From npm 12 on, `npm install` and `npm ci` refuse a package from a web address, unless the project allows it.
+ * `root` allows only the addresses in the app's own package.json. Gives the change, or what to do by hand.
+ */
+function allowAddress(folder: string): Change | string | undefined {
+  const { npm_config_user_agent: agent = '', npm_config_local_prefix: project } = process.env;
+  const saved = savedAs(folder);
+  const isNeeded = saved === undefined || (typeof saved === 'string' && /^https?:/.test(saved));
+  if (!isNeeded || adding(folder) !== 'npm install' || Number(/^npm\/(\d+)/.exec(agent)?.[1] ?? 0) < 12)
+    return;
+
+  const byHand = 'npm 12 and newer need the line allow-remote=root';
+  // In a workspace, npm reads only the file at its top, and that is outside of this app.
+  if (project && existsSync(project) && realpathSync(project) !== realpathSync(folder)) {
+    return `This app is part of a workspace. ${byHand} in the .npmrc at its top. Otherwise "npm ci" refuses this package.`;
+  }
+  const content = textOf(join(folder, '.npmrc'));
+  const said = [
+    ...content.matchAll(/^[^\S\r\n]*["']?allow-remote["']?[^\S\r\n]*(?:=[^\S\r\n]*["']?([\w-]*).*)?$/gm),
+  ].at(-1);
+  if (said) {
+    if (said[1] === 'root' || said[1] === 'all') return;
+    return `.npmrc says something else about allow-remote, and stays as it is. But ${byHand} there. Otherwise "npm ci" refuses this package.`;
+  }
+  const end = content.includes('\r\n') ? '\r\n' : '\n';
+  return {
+    file: '.npmrc',
+    what: 'gets allow-remote=root: npm 12 refuses packages from a web address, and this allows those that package.json names',
+    content: `${content && !content.endsWith('\n') ? content + end : content}allow-remote=root${end}`,
+  };
 }
 
 /** Reads the code in this folder, and sends what it found. */
@@ -364,12 +406,14 @@ async function init(options: Options) {
   }
 
   const plan = (): Change[] => {
+    const allowed = allowAddress(folder);
     const env = withSettings(textOf(join(folder, '.env')), {
       FLOWCORE_URL: url,
       FLOWCORE_API_KEY: key,
       FLOWCORE_ENVIRONMENT: options.environment,
     });
     const planned: Change[] = [
+      ...(typeof allowed === 'object' ? [allowed] : []),
       ...ignoreEnv(folder),
       { file: '.env', what: 'gets the address of FlowCore and the key', content: env },
     ];
@@ -379,13 +423,16 @@ async function init(options: Options) {
     return planned.filter(({ file, content }) => textOf(join(folder, file)) !== content);
   };
   const changes = plan();
-  const installs = !isInstalled(folder);
+  const installs = savedAs(folder) === undefined;
 
   if (changes.length === 0 && !installs) say('Everything is set up already.');
   else {
     const from = (file: string) => relative('', join(folder, file)) || file;
     say('\nThis changes:');
-    if (installs) say(`  ${from('package.json')} and its lock file  get the package flowcore-connect`);
+    if (installs) {
+      say(`  ${from('package.json')} and its lock file  get the package flowcore-connect, from`);
+      say(`    ${ownAddress()}`);
+    }
     for (const { file, what } of changes) say(`  ${from(file)}  ${what}`);
     if (isGitSilent(folder)) {
       say("\nGit gave no answer here. Check yourself that .env isn't in your repository already.");
@@ -396,7 +443,7 @@ async function init(options: Options) {
         '\nThen it reads the code of your app and sends what it found: names of routes, fields, tables and errors,',
       );
       say('and the messages of these errors. Never the code itself.');
-      say('To see all of it first: npx flowcore-connect read --preview');
+      say(`To see all of it first: ${installs ? FROM_ADDRESS : 'npx flowcore-connect'} read --preview`);
       if (!(await askToWrite())) throw new Stop('Nothing was changed');
     }
     // The terminal belongs to the installation now.
@@ -412,6 +459,8 @@ async function init(options: Options) {
     // The setup itself is done, and this part can be repeated.
     say(`FlowCore doesn't know the code yet: ${reasonIn(error)}. To try again: npx flowcore-connect read`);
   }
+  const byHand = allowAddress(folder);
+  if (typeof byHand === 'string') say(`\nOne thing is left for you. ${byHand}`);
   say('\nDone. Start your app as always. It then appears in FlowCore, under Applications.');
 }
 

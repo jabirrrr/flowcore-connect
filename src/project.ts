@@ -54,6 +54,10 @@ export function describeProject(folder: string) {
 export const ownVersion = (): string =>
   versionIn(readPackage(join(import.meta.dirname, '..')).version) ?? '0.0.0';
 
+/** Where this version can be installed from. The package isn't on npm: a package of its name there isn't ours. */
+export const ownAddress = (version = ownVersion()): string =>
+  `https://github.com/jabirrrr/flowcore-connect/releases/download/v${version}/flowcore-connect-${version}.tgz`;
+
 const NAMES = ['FLOWCORE_API_KEY', 'FLOWCORE_URL', 'FLOWCORE_ENVIRONMENT'] as const;
 
 /**

@@ -3,7 +3,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
   chmodSync,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -16,13 +15,20 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { describe, test } from 'node:test';
 import { flowcore, KEY, waitUntil } from './support.js';
 
 // A small real app in a folder of its own, set up with the command and started like any other.
 const root = join(import.meta.dirname, '..');
 const CLI = join(root, 'dist/cli.js');
+const { version: VERSION } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const ADDRESS = `https://github.com/jabirrrr/flowcore-connect/releases/download/v${VERSION}/flowcore-connect-${VERSION}.tgz`;
+/** What npx says about itself to the command, when it runs one in this folder. */
+const startedBy = (npm, folder) => ({
+  npm_config_user_agent: `${npm} node/v24.15.0 linux x64 workspaces/false`,
+  npm_config_local_prefix: folder,
+});
 const ESM = `// The server of a small shop.
 import express from 'express';
 
@@ -37,7 +43,8 @@ const CJS = ESM.replace("import express from 'express';", "const express = requi
   "#!/usr/bin/env node\n'use strict';\n// The",
 );
 const clean = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith('FLOWCORE_')),
+  // The npm that runs these tests says something about itself, and the command listens to that.
+  Object.entries(process.env).filter(([name]) => !/^(FLOWCORE_|npm_)/i.test(name)),
 );
 
 function shop(context, { version = 'express4', type = 'module', source = ESM, git = true, files = {} } = {}) {
@@ -422,7 +429,7 @@ describe('the setup command', { concurrency: 4 }, () => {
     assert.equal(status, 0, output);
     assert.match(
       output,
-      /This changes:\n {2}package\.json and its lock file {2}get the package flowcore-connect\n {2}\.gitignore {2}/,
+      /This changes:\n {2}package\.json and its lock file {2}get the package flowcore-connect, from\n {4}https:.+\n {2}\.gitignore {2}/,
     );
     assert.match(output, /the stand-in ran/);
     assert.match(
@@ -435,6 +442,118 @@ describe('the setup command', { concurrency: 4 }, () => {
     const again = await it.init(ARGS, '', { PATH: tools });
     assert.match(again.output, /This changes:\n {2}package\.json and its lock file {2}get the package/);
     assert.match(again.output, /the stand-in ran/);
+  });
+
+  test('installs from the release, and never asks npm for the name alone', async (context) => {
+    // Stand-ins that only say what they were asked for.
+    const tools = mkdtempSync(join(tmpdir(), 'flowcore-tools-'));
+    context.after(() => rmSync(tools, { recursive: true, force: true }));
+    for (const name of ['npm', 'pnpm', 'yarn', 'bun']) {
+      writeFileSync(join(tools, `${name}.cmd`), `@echo off\r\necho asked: ${name} %*\r\n`);
+      writeFileSync(join(tools, name), `#!/bin/sh\necho "asked: ${name} $*"\n`, { mode: 0o755 });
+    }
+    const without = JSON.stringify({ type: 'module', dependencies: { express: '*' } });
+    for (const [lock, asked] of [
+      ['package-lock.json', `npm install flowcore-connect@${ADDRESS} --allow-remote=root`],
+      ['pnpm-lock.yaml', `pnpm add flowcore-connect@${ADDRESS}`],
+      ['yarn.lock', `yarn add flowcore-connect@${ADDRESS}`],
+      ['bun.lock', `bun add flowcore-connect@${ADDRESS}`],
+    ]) {
+      const it = shop(context, { files: { 'package.json': without, [lock]: '' } });
+      const env = { PATH: tools, ...startedBy('npm/12.2.3', it.folder) };
+      const { status, output } = await it.init(ARGS, undefined, env);
+      assert.equal(status, 0, output);
+      assert.ok(output.includes(`get the package flowcore-connect, from\n    ${ADDRESS}\n`), output);
+      assert.ok(output.includes(`asked: ${asked}`), output);
+      // Only npm has this setting.
+      assert.equal(existsSync(join(it.folder, '.npmrc')), lock === 'package-lock.json');
+    }
+  });
+
+  test('the help and the question name the release where the package isn’t in the app yet', async (context) => {
+    const it = shop(context, {
+      files: { 'package.json': JSON.stringify({ dependencies: { express: '*' } }) },
+    });
+    const help = it.run([CLI, '--help']);
+    await once(help.child, 'close');
+    assert.ok(help.output.includes(`npx --allow-remote=root ${ADDRESS} init --url`), help.output);
+    assert.doesNotMatch(help.output, /npx flowcore-connect init/);
+  });
+
+  describe('lets npm 12 install from a web address', { concurrency: 4 }, () => {
+    const LINE = 'allow-remote=root';
+    const packed = (address) =>
+      JSON.stringify({ type: 'module', dependencies: { express: '*', 'flowcore-connect': address } });
+    const setUp = async (context, npm, files = {}, project) => {
+      const it = shop(context, { files: { 'package.json': packed(ADDRESS), ...files } });
+      const { status, output } = await it.init(ARGS, undefined, startedBy(npm, project ?? it.folder));
+      assert.equal(status, 0, output);
+      const file = existsSync(join(it.folder, '.npmrc')) ? it.read('.npmrc') : undefined;
+      return {
+        it,
+        output,
+        file,
+        isListed: / {2}\.npmrc {2}gets allow-remote=root: npm 12 refuses/.test(output),
+      };
+    };
+
+    test('after saying so, and once', async (context) => {
+      const { it, file, isListed } = await setUp(context, 'npm/12.0.0');
+      assert.deepEqual([file, isListed], [`${LINE}\n`, true]);
+      const again = await it.init([], '', startedBy('npm/12.0.0', it.folder));
+      assert.match(again.output, /set up already/);
+      assert.equal(it.read('.npmrc'), file);
+    });
+
+    test('and keeps what is in the file, without showing it', async (context) => {
+      const token = '//npm.example.com/:_authToken=not-for-the-screen';
+      for (const [before, after] of [
+        [token, `${token}\n${LINE}\n`],
+        [`${token}\r\n; allow-remote=none\r\n`, `${token}\r\n; allow-remote=none\r\n${LINE}\r\n`],
+        ['allow-remote-things=none\n', `allow-remote-things=none\n${LINE}\n`],
+      ]) {
+        const { output, file, isListed } = await setUp(context, 'npm/13.1.0', { '.npmrc': before });
+        assert.deepEqual([file, isListed], [after, true]);
+        assert.doesNotMatch(output, /not-for-the-screen/);
+      }
+    });
+
+    test('but never against what the file says already', async (context) => {
+      for (const before of [
+        'allow-remote=none\n',
+        'allow-remote = root\nallow-remote="none"',
+        'allow-remote\n',
+      ]) {
+        const { output, file, isListed } = await setUp(context, 'npm/12.2.3', { '.npmrc': before });
+        assert.deepEqual([file, isListed], [before, false]);
+        assert.match(output, /One thing is left for you\. \.npmrc says something else/);
+      }
+      for (const before of ['allow-remote=all\n', ' allow-remote = "root" \r\n']) {
+        const { output, file, isListed } = await setUp(context, 'npm/12.2.3', { '.npmrc': before });
+        assert.deepEqual([file, isListed], [before, false]);
+        assert.doesNotMatch(output, /One thing is left/);
+      }
+    });
+
+    test('and in a workspace says where the line belongs, because npm reads only the file there', async (context) => {
+      const { output, file } = await setUp(context, 'npm/12.2.3', {}, tmpdir());
+      assert.equal(file, undefined);
+      assert.match(output, /part of a workspace\. .+allow-remote=root in the \.npmrc at its top/);
+    });
+
+    test('and leaves it alone with an older npm, another program, or a package from elsewhere', async (context) => {
+      for (const [npm, files] of [
+        ['npm/11.21.3', {}],
+        ['npm/10.9.11', {}],
+        ['pnpm/12.30.1', {}],
+        ['npm/12.2.3', { 'pnpm-lock.yaml': '' }],
+        ['npm/12.2.3', { 'package.json': packed('file:../flowcore-connect.tgz') }],
+      ]) {
+        const { output, file } = await setUp(context, npm, files);
+        assert.equal(file, undefined, npm);
+        assert.doesNotMatch(output, /allow-remote/);
+      }
+    });
   });
 
   test('follows a link, keeps who may read a file, and leaves nothing behind', async (context) => {
@@ -657,20 +776,35 @@ test('of several Express apps in one process, the first is connected and the oth
   assert.equal(app.output.match(/connect\(app\)/g).length, 1);
 });
 
-test('the package holds only what it needs', (context) => {
+test('the README names the release of this version everywhere', () => {
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  const addresses = readme.match(/https:\S+\.tgz/g);
+  assert.ok(addresses.length >= 3);
+  assert.deepEqual([...new Set(addresses)], [ADDRESS]);
+});
+
+test('the file of a release holds only what the package needs, and no script', (context) => {
   const folder = mkdtempSync(join(tmpdir(), 'flowcore-pack-'));
   context.after(() => rmSync(folder, { recursive: true, force: true }));
-  for (const file of ['package.json', 'dist', 'README.md', 'LICENSE', 'SECURITY.md', 'CHANGELOG.md']) {
-    cpSync(join(root, file), join(folder, file), { recursive: true });
-  }
-  const { stdout } = spawnSync('npm pack --dry-run --json --ignore-scripts', {
-    cwd: folder,
-    shell: true,
+  const { status, stderr } = spawnSync(process.execPath, [join(root, 'scripts/release-file.mjs'), folder], {
     encoding: 'utf8',
   });
-  const [{ files }] = Object.values(JSON.parse(stdout)).flat();
-  const names = files.map(({ path }) => path);
+  assert.equal(status, 0, stderr);
+  // The name that the address of the release ends with.
+  assert.deepEqual(readdirSync(folder), [ADDRESS.split('/').at(-1)]);
+  spawnSync('tar', ['-xzf', ADDRESS.split('/').at(-1)], { cwd: folder });
+  const names = readdirSync(join(folder, 'package'), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      relative(join(folder, 'package'), join(entry.parentPath, entry.name)).replaceAll('\\', '/'),
+    );
   assert.ok(names.includes('dist/auto.js') && names.includes('README.md') && names.includes('LICENSE'));
+  const { scripts, devDependencies, ...published } = JSON.parse(
+    readFileSync(join(folder, 'package/package.json'), 'utf8'),
+  );
+  // npm 11 and 12 warn of a package with a script that belongs to its installation.
+  assert.deepEqual([scripts, devDependencies], [undefined, undefined]);
+  assert.deepEqual([published.version, published.bin], [VERSION, { 'flowcore-connect': 'dist/cli.js' }]);
   assert.deepEqual(
     names.filter(
       (name) =>
