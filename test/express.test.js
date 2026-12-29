@@ -60,6 +60,24 @@ for (const version of ['express4', 'express5']) {
       assert.deepEqual(findRoutes(app), { routes: [], unreadableRoutes: 4 });
     });
 
+    test('counts an odd address, and sends the others', () => {
+      const app = express();
+      app.get('/before', end);
+      app.get('/pay\nConnected', end);
+      app.get('/\u202egnp.exe', end);
+      app.get(['/list', '/li\u200bst'], end);
+      const router = express.Router();
+      router.get('/in', end);
+      app.use('/zero\u200bwidth', router);
+      app.get(version === 'express4' ? '/{{ token }}' : '/files{/:name}', end);
+      assert.deepEqual(written(findRoutes(app)), [
+        'GET /before',
+        'GET /list',
+        ...(version === 'express4' ? [] : ['GET /files{/:name}']),
+      ]);
+      assert.equal(findRoutes(app).unreadableRoutes, version === 'express4' ? 5 : 4);
+    });
+
     test('hides secrets in addresses, also in the one of a router', () => {
       const app = express();
       const router = express.Router();
@@ -95,12 +113,72 @@ for (const version of ['express4', 'express5']) {
       assert.equal(found.routes.length, 1_000);
       assert.equal(found.unreadableRoutes, 5);
     });
+
+    test('sends 100 KB at most and counts the others', () => {
+      const app = express();
+      for (let i = 0; i < 900; i++) app.get(`/${i}/${'注'.repeat(200)}`, end);
+      const found = findRoutes(app);
+      const name = '注'.repeat(100);
+      const size = Buffer.byteLength(JSON.stringify({ name, node: '26.15.1', framework: name, ...found }));
+      assert.ok(size < 100 * 1024 && size > 95 * 1024, `${size} bytes`);
+      assert.equal(found.routes.length + found.unreadableRoutes, 900);
+    });
+
+    test('gives up when there are too many addresses, so that the app starts at once', () => {
+      // Two ways into each router: 2 ** 40 addresses.
+      const app = express();
+      let inner = express.Router();
+      inner.get('/x', end);
+      for (let i = 0; i < 40; i++) {
+        const outer = express.Router();
+        outer.use('/a', inner);
+        outer.use('/b', inner);
+        inner = outer;
+      }
+      app.get('/first', end);
+      app.use(inner);
+      // Each address of one list, checked against the pattern of all of them.
+      const list = Array.from({ length: 20_000 }, (_, i) => `/m${i}`);
+      app.use(list, express.Router().get('/x', end));
+      const many = Array.from({ length: 28 }, (_, i) => `:p${i}([a-z\\/]*)`).join('/');
+      if (version === 'express4') app.use(`/${many}/:last([a-w]+)`, express.Router().get('/x', end));
+      app.get('/last', end);
+
+      const begin = performance.now();
+      const found = findRoutes(app);
+      // It takes about 20 ms. Without a limit, it would take years.
+      assert.ok(performance.now() - begin < 1_000);
+      assert.deepEqual(found.routes[0], { method: 'GET', path: '/first' });
+      assert.ok(found.routes.length <= 1_000);
+      assert.ok(found.unreadableRoutes > 0);
+    });
   });
 }
+
+test('an address list or a pattern that takes long to check is counted', () => {
+  const express = require('express4');
+  const inside = (address) => {
+    const app = express();
+    app.use(address, express.Router().get('/x', end));
+    return findRoutes(app);
+  };
+  const parameters = (count) => `/${Array.from({ length: count }, (_, i) => `:p${i}([a-z\\/]*)`).join('/')}`;
+  assert.equal(inside(parameters(20)).unreadableRoutes, 0);
+  assert.deepEqual(inside(parameters(21)), { routes: [], unreadableRoutes: 1 });
+  const list = (count) => Array.from({ length: count }, (_, i) => `/m${i}`);
+  assert.equal(inside(list(1_000)).routes.length, 1_000);
+  assert.deepEqual(inside(list(1_001)), { routes: [], unreadableRoutes: 1 });
+});
 
 test('knows what is no Express app', () => {
   for (const other of [undefined, null, {}, [], 'app', () => {}, { stack: [] }]) {
     assert.equal(isExpressApp(other), false);
     assert.throws(() => findRoutes(other), /not an Express app/);
   }
+  const hostile = Object.defineProperty(() => {}, '_router', {
+    get() {
+      throw undefined;
+    },
+  });
+  assert.equal(isExpressApp(hostile), false);
 });

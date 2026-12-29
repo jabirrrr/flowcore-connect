@@ -4,7 +4,14 @@
  */
 export const PROTOCOL = 1;
 export const KEY_PATTERN = /^fcapp_[\w-]{43}$/;
-export const LIMITS = { routes: 1_000, pathLength: 300, nameLength: 100 } as const;
+export const LIMITS = {
+  routes: 1_000,
+  pathLength: 300,
+  nameLength: 100,
+  versionLength: 60,
+  /** The whole description, as JSON. */
+  manifestBytes: 100 * 1024,
+} as const;
 /** Stands in an address instead of a part that looks like a secret. */
 export const HIDDEN = '[hidden]';
 
@@ -27,7 +34,7 @@ export interface Manifest {
   node: string;
   framework: { name: 'express'; version: string | null };
   routes: Route[];
-  /** Routes that were found but can't be written down, because their address is a pattern in code. */
+  /** Routes that were found but aren't in the list: a pattern in code, an odd text, or more than fits. */
   unreadableRoutes: number;
 }
 
@@ -52,6 +59,7 @@ const KNOWN_SECRETS = [
   /\beyJ[\w-]{10}/,
   /\bfc(?:app)?_[\w-]{16}/,
   /-----BEGIN/,
+  /[^@\s]@[^@\s:/]+\.[a-z]{2}/i, // no key, but an email address: personal data doesn't belong there either
 ];
 const kindOf = (character: string) =>
   character >= '0' && character <= '9' ? 'digit' : character === character.toLowerCase() ? 'small' : 'large';
@@ -62,6 +70,9 @@ const kindOf = (character: string) =>
  */
 export function looksSecret(text: string): boolean {
   if (KNOWN_SECRETS.some((pattern) => pattern.test(text))) return true;
+  // First without joining anything, because words around a random part water it down.
+  if (text.match(/[0-9a-f]{16,}/gi)?.some((run) => /\d/.test(run) && /[a-f]/i.test(run))) return true;
+  if (text.match(/[0-9A-Za-z]{16,}/g)?.some((run) => /\d\D+\d+\D+\d/.test(run))) return true;
   return (text.replace(/[-_.~]/g, '').match(/[0-9A-Za-z]{16,}/g) ?? []).some((run) => {
     if (/^[0-9a-f]{24,}$/i.test(run) && /\d/.test(run)) return true;
     let turns = 0;
@@ -76,3 +87,14 @@ export const hideSecrets = (path: string): string =>
     .split('/')
     .map((part) => (looksSecret(part) ? HIDDEN : part))
     .join('/');
+
+/** Control characters, others that can't be seen or that turn the direction of a text, and broken ones. */
+const UNSEEN = '[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}]';
+const ODD_TEXT = new RegExp(`${UNSEEN}|\\{\\{`, 'u');
+const ALL_UNSEEN = new RegExp(`${UNSEEN}+`, 'gu');
+
+/** Whether FlowCore would refuse a name or an address with this text. It writes its expressions as {{ … }}. */
+export const isOdd = (text: string): boolean => ODD_TEXT.test(text);
+
+/** A text of somebody else, for one line of a log: it can't start a second line or change colours. */
+export const printable = (text: string): string => text.replace(ALL_UNSEEN, ' ');

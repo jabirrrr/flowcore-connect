@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import { flowcore, KEY, waitUntil } from './support.js';
 
@@ -65,11 +78,14 @@ function shop(context, { version = 'express4', type = 'module', source = ESM, gi
     'server.js': source,
     ...files,
   };
-  for (const [name, content] of Object.entries(all)) writeFileSync(join(folder, name), content);
+  for (const [name, content] of Object.entries(all)) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), content);
+  }
   if (git) spawnSync('git', ['init', '-q'], { cwd: folder });
   const read = (name) => readFileSync(join(folder, name), 'utf8');
-  const init = async (args, input = `${KEY}\n`) => {
-    const app = run([CLI, 'init', ...args]);
+  const init = async (args, input = `${KEY}\n`, env = {}) => {
+    const app = run([CLI, 'init', ...args], env);
     app.child.stdin.end(input);
     const [status] = await once(app.child, 'close');
     assert.ok(!app.output.includes(KEY), 'the key was printed');
@@ -79,7 +95,7 @@ function shop(context, { version = 'express4', type = 'module', source = ESM, gi
   return { folder, read, init, start };
 }
 
-describe('the setup command', () => {
+describe('the setup command', { concurrency: 4 }, () => {
   for (const version of ['express4', 'express5']) {
     for (const [type, source, line] of [
       ['module', ESM, "import 'flowcore-connect/auto';"],
@@ -159,6 +175,14 @@ describe('the setup command', () => {
       /https/,
     ],
     ['without an address', {}, ['--yes'], undefined, /--url/],
+    ['with the key as the address', {}, ['--url', KEY, '--yes'], undefined, /not a web address/],
+    [
+      'when the start file belongs to a package',
+      { files: { 'node_modules/tool/run.js': '' } },
+      ['--url', 'http://127.0.0.1:9', '--yes', '--entry', 'node_modules/tool/run.js'],
+      undefined,
+      /isn't part of this app/,
+    ],
     [
       'in an app without Express',
       { files: { 'package.json': '{"name":"other"}' } },
@@ -191,6 +215,179 @@ describe('the setup command', () => {
     assert.equal(status, 1);
     assert.match(output, /git rm --cached/);
     assert.equal(it.read('.env'), 'A=1\n');
+  });
+
+  const URL_LINE = 'FLOWCORE_URL=http://127.0.0.1:9';
+  const ARGS = ['--url', 'http://127.0.0.1:9', '--yes'];
+
+  test('keeps .env out of Git also when Git can’t answer', async (context) => {
+    const nothing = mkdtempSync(join(tmpdir(), 'flowcore-path-'));
+    context.after(() => rmSync(nothing, { recursive: true, force: true }));
+    const missing = { PATH: nothing };
+    for (const [git, env, before, after] of [
+      [false, {}, undefined, '.env\n'], // Not a repository yet.
+      [true, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, undefined, '.env\n'], // Somebody else's repository.
+      [true, missing, 'dist', 'dist\n.env\n'], // Git isn't installed for this program.
+      [true, missing, '.env\r\ndist\r\n', '.env\r\ndist\r\n'],
+      [true, missing, '.env\n!.env\n', '.env\n!.env\n.env\n'],
+    ]) {
+      const it = shop(context, { git, files: before ? { '.gitignore': before } : {} });
+      const { status, output } = await it.init(ARGS, undefined, env);
+      assert.equal(status, 0, output);
+      assert.equal(it.read('.gitignore'), after);
+      if (!git) spawnSync('git', ['init', '-q'], { cwd: it.folder });
+      assert.equal(spawnSync('git', ['check-ignore', '-q', '.env'], { cwd: it.folder }).status, 0);
+    }
+  });
+
+  test('writes nothing when a file isn’t UTF-8, because that would damage it', async (context) => {
+    const latin = Buffer.from('A=caf\u00e9\n', 'latin1');
+    const wide = Buffer.from('A=1\n', 'utf16le');
+    for (const [name, content] of [
+      ['.env', latin],
+      ['.env', Buffer.concat([Buffer.from([0xff, 0xfe]), wide])],
+      ['.env', wide],
+      ['.gitignore', latin],
+      ['server.js', Buffer.concat([Buffer.from(ESM), Buffer.from('// f\u00fcr\n', 'latin1')])],
+    ]) {
+      const it = shop(context, { files: { [name]: content } });
+      const before = readdirSync(it.folder);
+      const { status, output } = await it.init(ARGS);
+      assert.equal(status, 1);
+      assert.match(output, new RegExp(`${name.replace('.', '\\.')} isn't saved as UTF-8`));
+      assert.deepEqual(readFileSync(join(it.folder, name)), Buffer.from(content));
+      assert.deepEqual(readdirSync(it.folder), before);
+    }
+  });
+
+  test('finds the app’s own start file, not one of a tool or outside', async (context) => {
+    const outside = mkdtempSync(join(tmpdir(), 'flowcore-outside-'));
+    context.after(() => rmSync(outside, { recursive: true, force: true }));
+    writeFileSync(join(outside, 'server.js'), 'let a;\n');
+    const manifest = (start) =>
+      JSON.stringify({
+        type: 'module',
+        scripts: { start },
+        dependencies: { express: '*', 'flowcore-connect': '*' },
+      });
+    const tool = 'node_modules/nodemon/bin/nodemon.js';
+    for (const start of [
+      `node ./${tool} boot.js`,
+      `node ../${outside.split(/[\\/]/).at(-1)}/server.js boot.js`,
+      'node linked/server.js boot.js',
+    ]) {
+      const it = shop(context, { files: { 'package.json': manifest(start), [tool]: '', 'boot.js': ESM } });
+      symlinkSync(outside, join(it.folder, 'linked'), 'junction');
+      const { status, output } = await it.init(ARGS);
+      assert.equal(status, 0, output);
+      assert.match(it.read('boot.js'), /flowcore-connect\/auto/);
+      assert.deepEqual([it.read('server.js'), it.read(tool)], [ESM, '']);
+      const named = await it.init([...ARGS, '--entry', 'linked/server.js']);
+      assert.match(named.output, /isn't part of this app/);
+    }
+    assert.equal(readFileSync(join(outside, 'server.js'), 'utf8'), 'let a;\n');
+  });
+
+  test('puts its line between a comment and the code, not after a later comment', async (context) => {
+    const source = `/* one */ let a;\n/* two */\n${ESM}`;
+    const it = shop(context, { source });
+    assert.equal((await it.init(ARGS)).status, 0);
+    assert.equal(it.read('server.js'), `import 'flowcore-connect/auto';\n${source}`);
+  });
+
+  test('leaves one line for each setting, the one that counts', async (context) => {
+    const old = `fcapp_${'o'.repeat(43)}`;
+    for (const [before, args, after] of [
+      [
+        `FLOWCORE_API_KEY=${old}\nA=1\n\nexport FLOWCORE_API_KEY=other\nFLOWCORE_URL=http://a.example\n# FLOWCORE_URL=no\nFLOWCORE_URL = http://b.example`,
+        ['--new-key'],
+        `FLOWCORE_API_KEY=${KEY}\nA=1\n\n${URL_LINE}\n# FLOWCORE_URL=no\n`,
+      ],
+      // Without --new-key, the last one is the one in use.
+      [
+        `FLOWCORE_API_KEY=other\r\nA=1\r\nFLOWCORE_API_KEY=${old}\r\n${URL_LINE}\r\n`,
+        [],
+        `FLOWCORE_API_KEY=${old}\r\nA=1\r\n${URL_LINE}\r\n`,
+      ],
+      [
+        `\ufeffFLOWCORE_ENVIRONMENT=production\nFLOWCORE_ENVIRONMENT=staging # now\nFLOWCORE_API_KEY=${old}\n${URL_LINE}\n`,
+        [],
+        `FLOWCORE_ENVIRONMENT=staging\nFLOWCORE_API_KEY=${old}\n${URL_LINE}\n`,
+      ],
+      // The name inside a text of several lines is no setting, and that text isn't changed.
+      [`NOTE="one\nFLOWCORE_API_KEY=two\nthree"\n`, [], undefined],
+    ]) {
+      const it = shop(context, { files: { '.env': before } });
+      const { status, output } = await it.init([...ARGS, ...args]);
+      assert.equal(status, after === undefined ? 1 : 0, output);
+      assert.equal(it.read('.env'), after ?? before);
+    }
+  });
+
+  test('doesn’t repeat something else that was saved as the key', async (context) => {
+    const it = shop(context, { files: { '.env': 'FLOWCORE_API_KEY=hunter2-pw\n' } });
+    const { status, output } = await it.init(ARGS, '');
+    assert.equal(status, 1);
+    assert.match(output, /not an app key/);
+    assert.doesNotMatch(output, /hunter/);
+  });
+
+  test('keeps what somebody writes while the package is installed', async (context) => {
+    // Stands in for npm, and nothing else is on the path, so nothing is fetched.
+    const tools = mkdtempSync(join(tmpdir(), 'flowcore-npm-'));
+    context.after(() => rmSync(tools, { recursive: true, force: true }));
+    writeFileSync(
+      join(tools, 'npm.cmd'),
+      '@echo off\r\necho the stand-in ran\r\n>>.env echo ADDED=1\r\n>>server.js echo // Added.\r\n',
+    );
+    writeFileSync(
+      join(tools, 'npm'),
+      '#!/bin/sh\necho the stand-in ran\necho ADDED=1 >>.env\necho "// Added." >>server.js\n',
+    );
+    chmodSync(join(tools, 'npm'), 0o755);
+    const it = shop(context, {
+      files: {
+        'package.json': JSON.stringify({ type: 'module', dependencies: { express: '*' } }),
+        '.env': 'A=1\n',
+      },
+    });
+    const { status, output } = await it.init(ARGS, undefined, { PATH: tools });
+    assert.equal(status, 0, output);
+    assert.match(output, /the stand-in ran/);
+    assert.match(
+      it.read('.env'),
+      new RegExp(`^A=1\\nADDED=1\\r?\\n${URL_LINE}\\nFLOWCORE_API_KEY=${KEY}\\n$`),
+    );
+    assert.match(it.read('server.js'), /flowcore-connect\/auto[^]*\/\/ Added\./);
+  });
+
+  test('follows a link, keeps who may read a file, and leaves nothing behind', async (context) => {
+    const it = shop(context, { files: { 'shared/.env': 'A=1\n' } });
+    try {
+      symlinkSync(join(it.folder, 'shared/.env'), join(it.folder, '.env'), 'file');
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error;
+      return context.skip('Windows allows no links here');
+    }
+    chmodSync(join(it.folder, 'shared/.env'), 0o640);
+    chmodSync(join(it.folder, 'server.js'), 0o755);
+    const { status, output } = await it.init(ARGS);
+    assert.equal(status, 0, output);
+    assert.ok(lstatSync(join(it.folder, '.env')).isSymbolicLink());
+    assert.equal(it.read('shared/.env'), `A=1\n${URL_LINE}\nFLOWCORE_API_KEY=${KEY}\n`);
+    if (process.platform !== 'win32') {
+      const mode = (name) => (statSync(join(it.folder, name)).mode & 0o777).toString(8);
+      assert.deepEqual([mode('shared/.env'), mode('server.js'), mode('.gitignore')], ['640', '755', '600']);
+    }
+    assert.deepEqual(readdirSync(join(it.folder, 'shared')), ['.env']);
+    assert.ok(!readdirSync(it.folder).some((name) => name.endsWith('.tmp')));
+  });
+
+  test('writes a new .env that only its owner can read', async (context) => {
+    const it = shop(context);
+    assert.equal((await it.init(ARGS)).status, 0);
+    assert.ok(existsSync(join(it.folder, '.env')));
+    if (process.platform !== 'win32') assert.equal(statSync(join(it.folder, '.env')).mode & 0o777, 0o600);
   });
 });
 
@@ -239,6 +436,53 @@ describe('without FlowCore', () => {
     assert.ok(!app.output.includes(KEY));
     assert.equal(server.requests.length, 0);
   });
+  test('the app works with a preview that can’t be made', async (context) => {
+    const app = shop(context, { source }).start({
+      FLOWCORE_URL: 'http://127.0.0.1:9',
+      FLOWCORE_API_KEY: KEY,
+      FLOWCORE_PREVIEW: '1',
+      FLOWCORE_ENVIRONMENT: 'live',
+    });
+    await works(app);
+    assert.match(app.output, /Nothing was sent: The environment has to be/);
+  });
+  test('a server that isn’t Express works, also when reading it throws', async (context) => {
+    const server = await flowcore(context);
+    const other = `import { createServer } from 'node:http';
+      const handle = Object.defineProperty((request, response) => response.end(), '_router', {
+        get() { throw undefined; },
+      });
+      createServer(handle).listen(0, '127.0.0.1');\n`;
+    const app = shop(context, { source: `${source}\n${other}` }).start({
+      FLOWCORE_URL: server.url,
+      FLOWCORE_API_KEY: KEY,
+    });
+    await works(app);
+    await waitUntil(
+      () => app.output.includes('Connected as'),
+      () => `the connection: ${app.output}`,
+    );
+  });
+});
+
+test('of several Express apps in one process, the first is connected and the others are named once', async (context) => {
+  const server = await flowcore(context);
+  const more = `for (const name of ['admin', 'metrics']) {
+    const other = express();
+    other.get('/' + name, (request, response) => response.end());
+    other.listen(0, '127.0.0.1');
+  }
+  app.listen(0, '127.0.0.1');\n`;
+  const source = `import 'flowcore-connect/auto';\n${ESM}\nserver.on('listening', () => {\n${more}});\n`;
+  const app = shop(context, { source }).start({ FLOWCORE_URL: server.url, FLOWCORE_API_KEY: KEY });
+  await waitUntil(
+    () => app.output.includes('Connected as') && app.output.includes('Only the first'),
+    () => `both lines: ${app.output}`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(server.requests.length, 1);
+  assert.equal(server.requests[0].body.manifest.routes[0].path, '/products/:id');
+  assert.equal(app.output.match(/connect\(app\)/g).length, 1);
 });
 
 test('the package holds only what it needs', (context) => {

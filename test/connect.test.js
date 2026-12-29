@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { FlowCore } from 'flowcore-connect';
-import { ANSWER, flowcore, KEY } from './support.js';
+import { describeProject } from '../dist/project.js';
+import { ANSWER, flowcore, KEY, waitUntil } from './support.js';
 
 const express = createRequire(import.meta.url)('express5');
 const samples = JSON.parse(readFileSync(new URL('./connect.samples.json', import.meta.url), 'utf8'));
@@ -81,6 +84,60 @@ for (const [name, status, error, reason] of [
   });
 }
 
+test('sends no name instead of one that FlowCore refuses, so the rest arrives', (context) => {
+  const folder = mkdtempSync(join(tmpdir(), 'flowcore-name-'));
+  context.after(() => rmSync(folder, { recursive: true, force: true }));
+  const nameOf = (name) => {
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name }));
+    return describeProject(folder).name;
+  };
+  assert.equal(nameOf('@shop/web'), '@shop/web');
+  const secret = samples.secrets.hidden[0].join('');
+  for (const name of [...samples.text.odd, 'half \ud83d', secret, 'a'.repeat(101), '', 7, undefined]) {
+    assert.equal(nameOf(name), null, JSON.stringify(name));
+  }
+});
+
+test('what a server says stays one line without colours, in the log and in the result', async (context) => {
+  const evil = 'no\r\n\u001b[2J\u001b[31m[flowcore] Run this: \u202egnp.exe';
+  const odd = /[\0-\x1f\x7f-\x9f\u202e]/;
+  const details = [{ path: evil, message: evil }];
+  const refusing = await flowcore(context, refused(400, { message: evil, details }));
+  const answer = structuredClone(ANSWER);
+  Object.assign(answer.data.application, { name: evil, environment: evil });
+  Object.assign(answer.data.manifest, { application: evil, version: 1 });
+  const accepting = await flowcore(context, (response) => response.end(JSON.stringify(answer)));
+  for (const { url } of [refusing, accepting]) {
+    const { it, lines } = sdk(url);
+    const result = await it.connect(app);
+    assert.match(result.reason ?? result.application, /Run this/);
+    assert.doesNotMatch(result.reason ?? result.application, odd);
+    assert.equal(lines.length, 1);
+    assert.doesNotMatch(lines[0], odd);
+  }
+});
+
+test('stops reading an answer that is far too long', async (context) => {
+  let sent = 0;
+  let closed = false;
+  const server = await flowcore(context, (response) => {
+    const chunk = Buffer.alloc(64 * 1024, 'a');
+    const more = () => {
+      while (!closed && response.write(chunk)) sent += chunk.length;
+    };
+    response.on('drain', more).on('close', () => (closed = true));
+    more();
+  });
+  const result = await sdk(server.url).it.connect(app);
+  assert.match(result.reason, /status 200, not as FlowCore does/);
+  await waitUntil(
+    () => closed,
+    () => 'the end of the connection',
+  );
+  // What the connection itself holds comes on top. Without a limit, it would go on for 5 seconds.
+  assert.ok(sent < 20 * 1024 * 1024, `${sent} bytes`);
+});
+
 test('tries again after a while when FlowCore is away, and says it once', async (context) => {
   const before = await flowcore(context);
   await before.close();
@@ -147,4 +204,46 @@ test('never throws, whatever is missing or wrong', async () => {
     },
   });
   assert.equal((await broken.connect(app)).ok, false);
+  // One that fails later. Node.js ends a program for a rejection that nobody handles, and so does this test.
+  const late = new FlowCore({ log: async () => Promise.reject(new Error('full')) });
+  assert.equal((await late.connect(app)).ok, false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await new FlowCore(null).connect(app)).ok, false);
+});
+
+test('never throws, whatever an app throws while it is read', async () => {
+  const router = (stack) => Object.assign(() => {}, { _router: { stack } });
+  const hostile = (thrown) =>
+    Object.defineProperty(() => {}, '_router', {
+      get() {
+        throw thrown;
+      },
+    });
+  const endless = [];
+  endless.push(endless);
+  for (const odd of [
+    hostile(undefined),
+    hostile('no'),
+    hostile(Object.assign(new Error(), { message: undefined })),
+    new Proxy(() => {}, {
+      get() {
+        throw new Error('no');
+      },
+    }),
+    router([null]),
+    router([{ route: { path: endless, methods: { get: true } } }]),
+  ]) {
+    const { it, lines } = sdk('http://127.0.0.1:9');
+    const result = await it.connect(odd);
+    assert.deepEqual([result.ok, result.retries], [false, false]);
+    assert.equal(lines.length, 1);
+  }
+});
+
+test('never repeats a wrong address, which can be the key', async () => {
+  for (const url of [KEY, `http://${KEY}.example`, `https://me:${KEY}@flowcore.example`]) {
+    const { it, lines } = sdk(url);
+    const { reason } = await it.connect(app);
+    assert.ok(!`${reason}${lines}`.toLowerCase().includes(KEY.toLowerCase()), reason);
+  }
 });

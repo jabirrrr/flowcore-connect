@@ -1,4 +1,5 @@
 import { findRoutes } from './express.js';
+import { type Log, reasonIn, writeLine } from './log.js';
 import {
   checkAddress,
   describeProject,
@@ -7,7 +8,7 @@ import {
   projectFolder,
   readSettings,
 } from './project.js';
-import { type Environment, KEY_PATTERN, PROTOCOL, type RegisterMessage } from './protocol.js';
+import { type Environment, KEY_PATTERN, printable, PROTOCOL, type RegisterMessage } from './protocol.js';
 
 export type { Environment, Manifest, Method, RegisterMessage, Route } from './protocol.js';
 
@@ -19,7 +20,7 @@ export interface FlowCoreOptions {
   /** Where the app runs. When it is given, a key for another environment is refused. */
   environment?: Environment | undefined;
   /** Where messages go. Normally the console; false for nowhere. */
-  log?: ((line: string) => void) | false | undefined;
+  log?: Log | false | undefined;
 }
 
 export type ConnectResult =
@@ -29,6 +30,8 @@ export type ConnectResult =
   | { ok: false; reason: string; retries: boolean };
 
 const TIMEOUT_MS = 5_000;
+/** FlowCore's answers are far shorter. */
+const ANSWER_BYTES = 64 * 1024;
 const SECOND = 1_000;
 /** After a failure that can pass. The last one is repeated. */
 const PAUSES_MS = [10 * SECOND, 60 * SECOND, 600 * SECOND, 3_600 * SECOND];
@@ -51,7 +54,7 @@ export class FlowCore {
   #timer: NodeJS.Timeout | undefined;
 
   constructor(options: FlowCoreOptions = {}) {
-    this.#options = options;
+    this.#options = options ?? {};
   }
 
   /** Exactly what `connect` would send. Sends nothing. */
@@ -82,14 +85,14 @@ export class FlowCore {
   async #attempt(app: unknown, count: number): Promise<ConnectResult> {
     try {
       const { application, manifest } = await this.#send(this.preview(app));
-      const { name, environment } = application;
-      const news = manifest.changed ? `version ${manifest.version} is new` : 'nothing has changed';
-      this.#log(`Connected as "${name}" (${environment}), ${news}.`);
-      return { ok: true, application: name, ...manifest };
+      const name = printable(application.name);
+      const { version, changed } = manifest;
+      const news = changed ? `version ${version} is new` : 'nothing has changed';
+      this.#log(`Connected as "${name}" (${application.environment}), ${news}.`);
+      return { ok: true, application: name, version, changed };
     } catch (error) {
-      const { message } = error as Error;
-      const passes = error instanceof Failure && error.passes;
-      if (!passes) {
+      const message = reasonIn(error);
+      if (!(error instanceof Failure && error.passes)) {
         this.#log(`Not connected: ${message}. Your app isn't affected.`);
         return { ok: false, reason: message, retries: false };
       }
@@ -124,7 +127,7 @@ export class FlowCore {
         redirect: 'manual',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      text = await response.text();
+      text = await startOf(response);
     } catch (error) {
       throw new Failure(reasonOf(error), true);
     }
@@ -137,12 +140,7 @@ export class FlowCore {
 
   #log(line: string): void {
     const { log } = this.#options;
-    if (log === false) return;
-    try {
-      (log ?? console.log)(`[flowcore] ${line}`);
-    } catch {
-      // A broken log is no reason to stop the app.
-    }
+    if (log !== false) writeLine(line, log);
   }
 }
 
@@ -153,6 +151,18 @@ interface Answer {
 interface Body {
   data?: unknown;
   error?: { message?: unknown; details?: { path?: unknown; message?: unknown }[] };
+}
+
+/** Reads no further than an answer of FlowCore can be, whatever is at the address. */
+async function startOf(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const chunk of response.body ?? []) {
+    chunks.push(chunk);
+    bytes += chunk.length;
+    if (bytes > ANSWER_BYTES) break; // This also ends the connection.
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 function parse(text: string): Body | undefined {
