@@ -1,3 +1,4 @@
+import { joinPaths as join } from '../express.js';
 import { type Method, METHODS } from '../protocol.js';
 import {
   bare,
@@ -33,15 +34,6 @@ const VERBS = new Map<string, Method>([
   ['del', 'DELETE'],
   ['all', 'ALL'],
 ]);
-
-const join = (...parts: string[]) => {
-  const path = parts
-    .filter(Boolean)
-    .map((part) => (part.startsWith('/') ? part : `/${part}`))
-    .join('')
-    .replace(/\/{2,}/g, '/');
-  return path.length > 1 ? path.replace(/\/$/, '') : '/';
-};
 
 /** Whether this code makes an Express app or router, and which of the two. */
 function madeBy(program: Program, module: Module, node: Node): 'app' | 'router' | undefined {

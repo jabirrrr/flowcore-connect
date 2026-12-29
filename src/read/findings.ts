@@ -1,5 +1,19 @@
 import type { Method } from '../protocol.js';
 
+/** What FlowCore takes. More than that is left out. */
+export const BACKEND_LIMITS = {
+  routes: 1_000,
+  /** Errors, tables, and columns with fixed words: this many of each. */
+  entries: 500,
+  /** Names in one list, such as the columns of a table. */
+  names: 100,
+  nameLength: 100,
+  pathLength: 300,
+  messageLength: 300,
+  /** All of it, as JSON. */
+  bytes: 300 * 1024,
+} as const;
+
 /**
  * What can be found by reading the source of a backend. Names only: no code, no value, nothing from a
  * database. `null` always means "couldn't be told", never "there is none".

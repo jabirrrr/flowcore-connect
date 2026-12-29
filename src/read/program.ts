@@ -129,6 +129,8 @@ export class Program {
   readonly #places = new Map<string, string | undefined>();
   readonly #resolved = new Map<Node, Value | undefined>();
   readonly #resolving = new Set<Node>();
+  /** The names that are looked up in a piece of code right now. */
+  readonly #asked = new Map<Node, Set<string>>();
   /** While the callers are listed, nobody can ask for them. */
   #listing = false;
   #callers: Map<Node, Caller[]> | undefined;
@@ -446,7 +448,19 @@ export class Program {
   /** `value.name` */
   member(value: Value | undefined, name: string): Value | undefined {
     if (!value) return undefined;
-    const { module, node } = value;
+    // const all = { ...all } never ends.
+    const names = this.#asked.get(value.node) ?? new Set();
+    if (names.has(name) || this.#asked.size > 200) return undefined;
+    this.#asked.set(value.node, names.add(name));
+    try {
+      return this.#part(value, name);
+    } finally {
+      names.delete(name);
+      if (names.size === 0) this.#asked.delete(value.node);
+    }
+  }
+
+  #part({ module, node }: Value, name: string): Value | undefined {
     if (node.type === 'Program') return this.#exported(module, name);
     if (node.type === 'ObjectExpression') {
       for (const property of [...node.properties].reverse()) {

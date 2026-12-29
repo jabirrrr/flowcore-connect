@@ -92,7 +92,12 @@ function shop(context, { version = 'express4', type = 'module', source = ESM, gi
     return { status, output: app.output };
   };
   const start = (env) => run(['server.js'], env);
-  return { folder, read, init, start };
+  const tell = async (args = [], env = {}) => {
+    const app = run([CLI, 'read', ...args], env);
+    const [status] = await once(app.child, 'close');
+    return { status, output: app.output };
+  };
+  return { folder, read, init, start, tell };
 }
 
 describe('the setup command', { concurrency: 4 }, () => {
@@ -117,7 +122,7 @@ describe('the setup command', { concurrency: 4 }, () => {
           () => app.output.includes('Connected as'),
           () => `the connection: ${app.output}`,
         );
-        const [{ body }] = server.requests.filter(({ method }) => method === 'POST');
+        const [{ body }] = server.requests.filter(({ url }) => url.endsWith('/register'));
         assert.deepEqual(body.manifest.routes, [
           { method: 'GET', path: '/products/:id' },
           { method: 'POST', path: '/orders' },
@@ -465,6 +470,87 @@ describe('without FlowCore', () => {
   });
 });
 
+describe('reading the code', { concurrency: 4 }, () => {
+  const ORDERS = `import express from 'express';
+const app = express();
+app.post('/orders', async (request, response) => {
+  const { product, count = 1 } = request.body;
+  if (!product) return response.status(400).json({ error: 'PRODUCT_MISSING', message: 'Name a product' });
+  await fetch('https://api.example.com/orders');
+  response.status(201).json({ id: 1, count });
+});
+app.listen(0);
+`;
+  const secret = ['ghp', '_', 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7a'].join('');
+  const files = {
+    'server.js': ORDERS,
+    '.env': `PASSWORD=${secret}\n`,
+    'tests/orders.test.js': "app.get('/only-in-a-test', () => {});",
+    'client/main.js': "app.get('/only-in-the-browser', () => {});",
+    'src/hooks.js': `// ${secret}\n`,
+  };
+
+  test('the setup sends what the code can do, and says so', async (context) => {
+    const server = await flowcore(context);
+    const it = shop(context, { files });
+    const { status, output } = await it.init(['--url', server.url, '--yes', '--environment', 'staging']);
+    assert.equal(status, 0, output);
+    assert.match(output, /Read 1 file: 1 route, 0 tables, 1 named error\./);
+    assert.match(
+      output,
+      /Sent to FlowCore as "Salon Desk", version 1 is new\. The code itself stayed here\./,
+    );
+    const [{ url, headers, body }] = server.requests.filter(({ method }) => method === 'POST');
+    assert.equal(url, '/api/v1/connect/backend');
+    assert.equal(headers.authorization, `Bearer ${KEY}`);
+    assert.equal(body.environment, 'staging');
+    const [route] = body.backend.routes;
+    assert.deepEqual(
+      [route.method, route.path, route.at, route.gives, route.errors, route.services],
+      ['POST', '/orders', 'server.js:4', ['id', 'count'], ['PRODUCT_MISSING'], ['api.example.com']],
+    );
+    assert.deepEqual(route.body, [
+      { name: 'product', type: null, required: true },
+      { name: 'count', type: 'number', required: false },
+    ]);
+    assert.ok(!JSON.stringify(body).includes(secret));
+  });
+
+  test('can be repeated, and shown without sending', async (context) => {
+    const server = await flowcore(context);
+    const it = shop(context, { files });
+    const settings = { FLOWCORE_URL: server.url, FLOWCORE_API_KEY: KEY };
+    const shown = await it.tell(['--preview'], settings);
+    assert.equal(shown.status, 0, shown.output);
+    assert.equal(server.requests.length, 0);
+    assert.equal((await it.tell([], settings)).status, 0);
+    assert.deepEqual(server.requests[0].body, JSON.parse(shown.output));
+  });
+
+  test('the setup is done also when this part fails', async (context) => {
+    const server = await flowcore(context, (response) => {
+      response.statusCode = 503;
+      response.end('{}');
+    });
+    const it = shop(context, { files });
+    const { status, output } = await it.init(['--url', server.url, '--yes']);
+    assert.equal(status, 0, output);
+    assert.match(output, /doesn't know the code yet: .+ npx flowcore-connect read/);
+    assert.match(output, /Done\./);
+    assert.equal((await it.tell()).status, 1);
+  });
+
+  test('sends nothing when there is no route, or no Express', async (context) => {
+    const server = await flowcore(context);
+    const settings = { FLOWCORE_URL: server.url, FLOWCORE_API_KEY: KEY };
+    const empty = await shop(context, { files: { 'server.js': '' } }).tell([], settings);
+    assert.match(empty.output, /No route was found/);
+    const other = await shop(context, { files: { 'package.json': '{}' } }).tell([], settings);
+    assert.match(other.output, /only read Express apps so far/);
+    assert.deepEqual([empty.status, other.status, server.requests.length], [1, 1, 0]);
+  });
+});
+
 test('of several Express apps in one process, the first is connected and the others are named once', async (context) => {
   const server = await flowcore(context);
   const more = `for (const name of ['admin', 'metrics']) {
@@ -501,7 +587,8 @@ test('the package holds only what it needs', (context) => {
   assert.ok(names.includes('dist/auto.js') && names.includes('README.md') && names.includes('LICENSE'));
   assert.deepEqual(
     names.filter(
-      (name) => !/^(dist\/[\w.]+|README\.md|LICENSE|SECURITY\.md|CHANGELOG\.md|package\.json)$/.test(name),
+      (name) =>
+        !/^(dist\/(read\/)?[\w.]+|README\.md|LICENSE|SECURITY\.md|CHANGELOG\.md|package\.json)$/.test(name),
     ),
     [],
   );

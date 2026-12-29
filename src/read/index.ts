@@ -1,21 +1,19 @@
-import { hideSecrets, LIMITS, looksSecret } from '../protocol.js';
+import { clean } from './clean.js';
 import { findTables, sqlInCode, tablesInCode } from './data.js';
 import type { Backend, BackendRoute, Job, SourceFile } from './findings.js';
 import { lineOf, type Node, Program } from './program.js';
 import { findRoutes } from './routes.js';
 import { Work } from './work.js';
 
-export type * from './findings.js';
+export * from './files.js';
+export * from './findings.js';
 
 const TOGETHER = ['errors', 'reads', 'writes', 'services'] as const;
 type Together = (typeof TOGETHER)[number];
-const list = (names: Iterable<string>) => [...new Set(names)].filter((name) => !looksSecret(name));
 const packageOf = (files: readonly SourceFile[]): Record<string, unknown> => {
   try {
-    return JSON.parse(files.find(({ path }) => path === 'package.json')?.text ?? '{}') as Record<
-      string,
-      unknown
-    >;
+    const { text = '{}' } = files.find(({ path }) => path === 'package.json') ?? {};
+    return { ...(JSON.parse(text) as Record<string, unknown> | null) };
   } catch {
     return {};
   }
@@ -54,11 +52,11 @@ export function readBackend(files: readonly SourceFile[]): Backend {
     for (const node of new Set(own?.uses.map((fn) => fn.node))) uses.set(node, (uses.get(node) ?? 0) + 1);
   }
   const found = routes.map((route, index): BackendRoute => {
-    const all = (key: Together) => list(facts[index]!.flatMap((one) => [...one[key]]));
+    const all = (key: Together) => [...new Set(facts[index]!.flatMap((one) => [...one[key]]))];
 
     return {
       method: route.method,
-      path: hideSecrets(route.path),
+      path: route.path,
       at: lineOf(route.place),
       does: work.nameOf(route, (fn) => uses.get(fn) ?? 0),
       body: work.inputOf(route, 'body'),
@@ -76,18 +74,18 @@ export function readBackend(files: readonly SourceFile[]): Backend {
   const version = /\d+\.\d+\.\d+/.exec(
     String((dependencies as Record<string, unknown> | undefined)?.express ?? ''),
   )?.[0];
-  return {
-    name: typeof name === 'string' && name.length <= LIMITS.nameLength && !looksSecret(name) ? name : null,
+  return clean({
+    name: typeof name === 'string' ? name : null,
     framework: found.length > 0 ? { name: 'express', version: version ?? null } : null,
     files: program.opened.length,
-    routes: found.slice(0, LIMITS.routes),
-    unreadableRoutes: unreadable + Math.max(0, found.length - LIMITS.routes),
+    routes: found,
+    unreadableRoutes: unreadable,
     errors: work.errors(),
     tables,
     states,
-    services: list(work.services()),
+    services: work.services(),
     jobs: findJobs(files, program),
-  };
+  });
 }
 
 function findJobs(files: readonly SourceFile[], program: Program): Job[] {
@@ -97,8 +95,7 @@ function findJobs(files: readonly SourceFile[], program: Program): Job[] {
       crons?: { path?: unknown; schedule?: unknown }[];
     };
     for (const { path, schedule } of Array.isArray(crons) ? crons : [])
-      if (typeof path === 'string' && typeof schedule === 'string')
-        jobs.push({ schedule, path: hideSecrets(path) });
+      if (typeof path === 'string' && typeof schedule === 'string') jobs.push({ schedule, path });
   } catch {
     // Not valid JSON.
   }

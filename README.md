@@ -1,8 +1,8 @@
 # flowcore-connect
 
-Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). FlowCore then knows which routes your app has, and shows them. You don't have to describe your app by hand.
+Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). It reads the code of your backend and tells FlowCore what it can do: routes, fields, tables, errors and the services it calls. You don't have to describe your app by hand.
 
-**State:** version 0.1, not on npm yet. It reads Express 4 and 5. FlowCore can't start workflows from your app or call it yet; that comes next.
+**State:** version 0.1, not on npm yet. It reads Express 4 and 5, in JavaScript and TypeScript. FlowCore can't start workflows from your app or call it yet; that comes next.
 
 ## Set it up
 
@@ -18,13 +18,17 @@ Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). F
    - `.env` gets the address and the key. `.gitignore` gets a line, unless Git already ignores that file.
    - The start file of your app gets one line at the top: `import 'flowcore-connect/auto';`
 
+   Then it reads your code and sends what it found. The code itself never leaves your computer.
+
 3. Start your app as always.
+
+When you changed your code, run `npx flowcore-connect read`.
 
 When you made a new key in FlowCore, run `npx flowcore-connect init --new-key`. The old one stops working at once.
 
 These files have to be saved as UTF-8. If one isn't, the command says so and writes nothing.
 
-You need Node.js 20.19 or newer. The package has no dependencies.
+You need Node.js 20.19 or newer. The package has one dependency, `@babel/parser`, which reads the code. An app that runs never loads it.
 
 ## By hand
 
@@ -52,7 +56,28 @@ From your `.env` file, it reads only these three names.
 
 ## What is sent
 
-See it first. This sends nothing:
+### By the command
+
+See all of it first. This sends nothing:
+
+```sh
+npx flowcore-connect read --preview
+```
+
+It is this, and nothing else:
+
+- the name and the version of Express in your `package.json`
+- each route: method, address, file and line, the name of its function, the names and types of its fields, and the names in its answer
+- which tables it reads and changes, which named errors it can answer with, and which servers it calls
+- tables with the names of their columns, and the words that a column such as `status` can hold
+- errors with their name, status and message, such as `OUT_OF_STOCK`, 409, "Not enough stock"
+- what the clock starts, from `vercel.json` and `node-cron`
+
+It never opens `.env` or any other file that begins with a dot. It also leaves out tests, builds, packages and the browser part of your app. It reads your code as text and runs none of it.
+
+### By your app, when it starts
+
+This also sends nothing:
 
 ```sh
 FLOWCORE_PREVIEW=1 node server.js
@@ -65,7 +90,7 @@ or `flowcore.preview(app)`. It is this, and nothing else:
 - the method and address of each route, such as `GET /clients/:id`
 - how many routes aren't in that list
 
-It never sends values, settings, code, or anything from requests or your database. Some apps have secret addresses such as `/hooks/<random>`. A part that looks like a secret, or like an email address, is sent as `[hidden]`.
+Neither of the two sends values, settings, code, or anything from requests or your database. Some apps have secret addresses such as `/hooks/<random>`. A part that looks like a secret, or like an email address, is sent as `[hidden]`.
 
 ## When something goes wrong
 
@@ -75,6 +100,13 @@ Your app isn't affected. `connect` never throws. It takes 5 seconds at most, so 
 - **FlowCore refuses the message,** for example because the key was replaced: it says why, once, and stops.
 
 ## What it can't see
+
+In the code, it can't tell what is only decided while your app runs. It then says that it doesn't know, and doesn't guess. In five backends that somebody wrote for this test without knowing the reader, its first try got every route and every field name right, and 77% of everything together. Those five are in `samples`, and it now knows 99% of them. A backend that is written in yet another way will give less.
+
+- It knows SQL, Prisma, Knex and Mongoose, and checks with Zod, Joi and Yup. With other libraries, it finds the routes, but few tables or fields.
+- Other frameworks, such as NestJS and Fastify, can't be read yet.
+
+In your running app:
 
 - Routes that are added later than the server starts to listen, or after `connect` was called.
 - Routes whose address is a regular expression, or a router that is mounted at one. They are counted.
@@ -92,6 +124,8 @@ npm install
 npm run check
 ```
 
-`test/connect.samples.json` holds the messages that both sides know. The same file is in the repository of FlowCore. Change both together.
+`test/connect.samples.json` and `test/backend.samples.json` hold the messages that both sides know. The same files are in the repository of FlowCore. Change both together.
+
+`samples` holds five small backends. Each `expected.json` was written by reading the code, not with the reader. Don't change one only to make a test pass.
 
 MIT licence.

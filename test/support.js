@@ -12,6 +12,7 @@ export const ANSWER = {
       environment: 'development',
     },
     manifest: { version: 1, changed: true },
+    backend: { version: 1, changed: true },
   },
 };
 

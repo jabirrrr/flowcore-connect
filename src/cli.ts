@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-/** npx flowcore-connect init: puts the key into .env and one line into the start file of an Express app. */
+/**
+ * npx flowcore-connect init: puts the key into .env and one line into the start file of an Express app.
+ * npx flowcore-connect read: tells FlowCore what the code of the app can do.
+ */
 import { spawnSync } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
 import {
@@ -20,20 +23,35 @@ import { createInterface } from 'node:readline';
 import { createInterface as createPrompt } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { parseArgs, parseEnv } from 'node:util';
-import { checkAddress, isEnvironment, projectFolder, readPackage, readSettings } from './project.js';
-import { ENVIRONMENTS, KEY_PATTERN, printable } from './protocol.js';
+import { post, type Target } from './api.js';
+import { reasonIn } from './log.js';
+import {
+  checkAddress,
+  isEnvironment,
+  ownVersion,
+  projectFolder,
+  readPackage,
+  readSettings,
+} from './project.js';
+import { ENVIRONMENTS, KEY_PATTERN, printable, PROTOCOL } from './protocol.js';
 
 const HELP = `Connects this app to FlowCore.
 
   npx flowcore-connect init --url <address of FlowCore>
 
-It asks for the key of your app, shows what it will change, and writes it after your yes.
+It asks for the key of your app, shows what it will change, and writes it after your yes. Then it reads
+the code of your app and tells FlowCore what it can do. The code itself never leaves this computer.
+
+  npx flowcore-connect read
+
+Reads the code again, after you changed it.
 
   --url          where FlowCore runs, such as https://flowcore.example.com
   --environment  ${ENVIRONMENTS.join(', ')}. A key for another one is refused then
   --entry        the start file of your app, if it can't be found
   --new-key      asks for a key, also when .env has one already
   --yes          don't ask before writing
+  --preview      only with read: shows all that would be sent, and sends nothing
 `;
 
 interface Change {
@@ -44,7 +62,7 @@ interface Change {
 class Stop extends Error {}
 
 /** The text of a file, or nothing if it isn't there. Any other encoding would be damaged by writing it back. */
-function read(file: string): string {
+function textOf(file: string): string {
   if (!existsSync(file)) return '';
   const bytes = readFileSync(file);
   if (!isUtf8(bytes) || bytes.includes(0)) {
@@ -98,7 +116,7 @@ function findEntry(folder: string): string {
 }
 
 function withLine(folder: string, entry: string): string {
-  const content = read(join(folder, entry));
+  const content = textOf(join(folder, entry));
   const { type } = readPackage(folder);
   const extension = extname(entry);
   const isModule =
@@ -159,7 +177,7 @@ function ignoreEnv(folder: string): Change[] {
   }
   if (git(folder, 'check-ignore', '-q', '.env')) return [];
   // No answer isn't a no: Git may be missing here, or the folder becomes a repository later.
-  const content = read(join(folder, '.gitignore'));
+  const content = textOf(join(folder, '.gitignore'));
   const lines = content.split(/\r?\n/).map((line) => line.trimEnd());
   const own = lines.lastIndexOf('.env');
   if (own >= 0 && !lines.slice(own).some((line) => line.startsWith('!'))) return [];
@@ -196,22 +214,72 @@ function install(folder: string): void {
   if (status !== 0) throw new Stop('The package could not be installed. Nothing else was changed');
 }
 
+/** Reads the code in this folder, and sends what it found. */
+async function tell(folder: string, target: Target, environment?: string, preview = false): Promise<void> {
+  if (environment !== undefined && !isEnvironment(environment)) {
+    throw new Stop(`The environment has to be one of these: ${ENVIRONMENTS.join(', ')}`);
+  }
+  // Loaded only here, so that an app which starts never waits for it.
+  const [{ readBackend }, { readFolder }] = await Promise.all([
+    import('./read/index.js'),
+    import('./read/disk.js'),
+  ]);
+  const { files, left } = readFolder(folder);
+  const backend = readBackend(files);
+  const message = {
+    protocol: PROTOCOL,
+    sdk: { name: 'flowcore-connect', version: ownVersion() },
+    ...(environment && { environment }),
+    backend,
+  };
+  if (preview) return say(JSON.stringify(message, null, 2));
+  const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
+  say(
+    `Read ${counted(backend.files, 'file')}: ${counted(backend.routes.length, 'route')}, ${counted(
+      backend.tables.length,
+      'table',
+    )}, ${counted(backend.errors.length, 'named error')}.`,
+  );
+  if (left > 0) say(`${counted(left, 'file')} too large or too many, so not read.`);
+  if (backend.routes.length === 0) throw new Stop('No route was found, so nothing was sent');
+  const { application, saved } = await post('/connect/backend', message, target, 15_000);
+  say(
+    `Sent to FlowCore as "${printable(application.name)}", ${
+      saved.changed ? `version ${saved.version} is new` : 'nothing has changed'
+    }. The code itself stayed here.`,
+  );
+}
+
 interface Options {
   url?: string;
   environment?: string;
   entry?: string;
   'new-key'?: boolean;
   yes?: boolean;
+  preview?: boolean;
 }
 
-async function init(options: Options) {
+/** The folder of the app that the command is run in. */
+function appFolder(): string {
   const folder = projectFolder(process.cwd());
-  const { name, dependencies = {} } = readPackage(folder) as { name?: string; dependencies?: object };
   if (!existsSync(join(folder, 'package.json'))) {
     throw new Stop('There is no package.json here. Run this in the folder of your app');
   }
+  const { dependencies = {} } = readPackage(folder) as { dependencies?: object };
   if (!('express' in dependencies))
     throw new Stop('FlowCore can only read Express apps so far, and this is none');
+  return folder;
+}
+
+async function read(options: Options) {
+  const folder = appFolder();
+  const environment = options.environment ?? readSettings(folder).FLOWCORE_ENVIRONMENT;
+  await tell(folder, { url: options.url }, environment, options.preview);
+}
+
+async function init(options: Options) {
+  const folder = appFolder();
+  const { name } = readPackage(folder) as { name?: string };
   const settings = readSettings(folder);
   const address = options.url ?? settings.FLOWCORE_URL;
   if (!address) throw new Stop('Say where FlowCore runs, with --url https://…');
@@ -240,7 +308,7 @@ async function init(options: Options) {
   }
 
   const plan = (): Change[] => {
-    const env = withSettings(read(join(folder, '.env')), {
+    const env = withSettings(textOf(join(folder, '.env')), {
       FLOWCORE_URL: url,
       FLOWCORE_API_KEY: key,
       FLOWCORE_ENVIRONMENT: options.environment,
@@ -249,10 +317,10 @@ async function init(options: Options) {
       ...ignoreEnv(folder),
       { file: '.env', what: 'gets the address of FlowCore and the key', content: env },
     ];
-    if (!read(join(folder, entry)).includes('flowcore-connect')) {
+    if (!textOf(join(folder, entry)).includes('flowcore-connect')) {
       planned.push({ file: entry, what: 'gets one line at the top', content: withLine(folder, entry) });
     }
-    return planned.filter(({ file, content }) => read(join(folder, file)) !== content);
+    return planned.filter(({ file, content }) => textOf(join(folder, file)) !== content);
   };
   const changes = plan();
 
@@ -262,6 +330,10 @@ async function init(options: Options) {
     for (const { file, what } of changes) say(`  ${relative('', join(folder, file)) || file}  ${what}`);
     if (!options.yes) {
       if (!process.stdin.isTTY) throw new Stop('Nothing was changed. Add --yes to write without a question');
+      say(
+        '\nThen it reads the code of your app and sends what it found: names of routes, fields, tables and errors.',
+      );
+      say('Never the code itself. To see all of it first: npx flowcore-connect read --preview');
       const prompt = createPrompt({ input: process.stdin, output: process.stdout });
       const answer = await prompt.question('\nWrite it? (y/n) ');
       prompt.close();
@@ -271,11 +343,13 @@ async function init(options: Options) {
     // Worked out again: the files may have changed during the question and the installation.
     for (const { file, content } of plan()) save(join(folder, file), content);
   }
-  const reachable = await fetch(`${url}/api/v1/health`, { signal: AbortSignal.timeout(5_000) }).then(
-    ({ ok }) => ok,
-    () => false,
-  );
-  if (!reachable) say(`\nFlowCore doesn't answer at ${url} right now. Check the address.`);
+  say();
+  try {
+    await tell(folder, { apiKey: key, url }, options.environment ?? settings.FLOWCORE_ENVIRONMENT);
+  } catch (error) {
+    // The setup itself is done, and this part can be repeated.
+    say(`FlowCore doesn't know the code yet: ${reasonIn(error)}. To try again: npx flowcore-connect read`);
+  }
   say('\nDone. Start your app as always. It then appears in FlowCore, under Applications.');
 }
 
@@ -288,14 +362,16 @@ try {
       entry: { type: 'string' },
       'new-key': { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
+      preview: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
-  if (values.help || positionals.length !== 1 || positionals[0] !== 'init') {
+  const [command] = positionals;
+  if (values.help || positionals.length !== 1 || (command !== 'init' && command !== 'read')) {
     say(HELP);
     if (!values.help) process.exitCode = 1;
-  } else await init(values);
+  } else await (command === 'init' ? init(values) : read(values));
 } catch (error) {
-  console.error((error as Error).message);
+  console.error(error instanceof Stop ? error.message : reasonIn(error));
   process.exitCode = 1;
 }

@@ -83,7 +83,7 @@ function mountsOf(layer: Layer): string[] | undefined {
   return parameter === keys.length && paths.every(matches) ? (paths as string[]) : undefined;
 }
 
-const join = (...parts: string[]) => {
+export const joinPaths = (...parts: string[]) => {
   const path = parts
     .filter(Boolean)
     .map((part) => (part.startsWith('/') ? part : `/${part}`))
@@ -116,7 +116,7 @@ export function findRoutes(app: unknown): FoundRoutes {
             continue;
           }
           for (const prefix of prefixes) {
-            const full = hideSecrets(join(prefix, path));
+            const full = hideSecrets(joinPaths(prefix, path));
             if (full.length > LIMITS.pathLength || isOdd(full)) {
               unreadable++;
               continue;
@@ -132,7 +132,8 @@ export function findRoutes(app: unknown): FoundRoutes {
           unreadable++;
           continue;
         }
-        const inside = mounts && prefixes?.flatMap((prefix) => mounts.map((mount) => join(prefix, mount)));
+        const inside =
+          mounts && prefixes?.flatMap((prefix) => mounts.map((mount) => joinPaths(prefix, mount)));
         read(layer.handle, inside, [...above, layer.handle]);
       } else if (layer.name === 'mounted_app') {
         unreadable++; // An Express app inside this one. Express doesn't give it out.

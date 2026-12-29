@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { findRoutes } from '../dist/express.js';
+import { readFolder } from '../dist/read/disk.js';
+import { BACKEND_LIMITS, findApps, inFolder, isWanted, readBackend } from '../dist/read/index.js';
+
+const samples = join(import.meta.dirname, '../samples');
+const folders = readdirSync(samples);
+const names = (list) => list && [...list].sort();
+const fields = (list) => list && Object.fromEntries(list.map(({ name, ...about }) => [name, about]));
+
+/**
+ * What the reader can't tell in these samples. The expectations were written by somebody who had never seen
+ * the reader, so each difference stays visible here.
+ */
+const UNKNOWN = new Set([
+  'clinic-typescript GET /api/v1/patients/:id reads',
+  'clinic-typescript GET /api/v1/appointments reads',
+  'courses-factory GET /api/v1/schools/:schoolId/courses/:courseId does',
+  'parcels-one-file GET /couriers reads',
+  'parcels-one-file GET /zones reads',
+  'shop-commonjs GET /api/products query',
+  'shop-commonjs GET /api/orders query',
+  'support-desk-mixed GET /api/tickets/:id reads',
+]);
+
+describe('reads five backends that are written in different ways', () => {
+  for (const folder of folders) {
+    test(folder, () => {
+      const want = JSON.parse(readFileSync(join(samples, folder, 'expected.json'), 'utf8'));
+      const got = readBackend(readFolder(join(samples, folder)).files);
+      const key = ({ method, path }) => `${method} ${path}`;
+      assert.deepEqual(names(got.routes.map(key)), names(want.routes.map(key)));
+      assert.equal(got.unreadableRoutes, want.unreadableRoutes);
+      for (const route of want.routes) {
+        const found = got.routes.find((one) => key(one) === key(route));
+        const same = {
+          does: [found.does, route.does],
+          body: [fields(found.body), fields(route.body)],
+          query: [fields(found.query), fields(route.query)],
+          ...Object.fromEntries(
+            ['gives', 'errors', 'reads', 'writes', 'services'].map((part) => [
+              part,
+              [names(found[part]), names(route[part])],
+            ]),
+          ),
+        };
+        for (const [part, [is, should]] of Object.entries(same)) {
+          const name = `${folder} ${key(route)} ${part}`;
+          if (UNKNOWN.has(name)) assert.notDeepEqual(is, should, `${name} is known now`);
+          else assert.deepEqual(is, should, name);
+        }
+      }
+      const byName = (list) => Object.fromEntries(list.map(({ name, ...about }) => [name, about]));
+      assert.deepEqual(byName(got.errors), byName(want.errors));
+      const columns = (list) => Object.fromEntries(list.map((one) => [one.name, names(one.columns)]));
+      assert.deepEqual(columns(got.tables), columns(want.tables));
+      const states = (list) =>
+        Object.fromEntries(list.map(({ table, column, values }) => [`${table}.${column}`, names(values)]));
+      assert.deepEqual(states(got.states), states(want.states));
+      assert.deepEqual(names(got.services), names(want.services));
+      assert.deepEqual(got.jobs, want.jobs);
+    });
+  }
+});
+
+test('says about the shop exactly what FlowCore tests against', () => {
+  const { message } = JSON.parse(readFileSync(join(import.meta.dirname, 'backend.samples.json'), 'utf8'));
+  assert.deepEqual(readBackend(readFolder(join(samples, 'shop-commonjs')).files), message.backend);
+});
+
+const read = (code, more = {}) =>
+  readBackend(
+    Object.entries({
+      'package.json': '{"name":"app","dependencies":{"express":"^5.3.0"}}',
+      'server.js': `import express from 'express';\nconst app = express();\n${code}`,
+      ...more,
+    }).map(([path, text]) => ({ path, text })),
+  );
+
+test('finds the same routes as in the running app', async () => {
+  // Written so that Express can run it as it is, without a database.
+  const code = `
+const items = express.Router();
+items.route('/').get((q, r) => r.json([])).post((q, r) => r.end());
+for (const name of ['a', 'b']) items.get('/by-' + name, (q, r) => r.end());
+const all = express.Router({ mergeParams: true });
+all.use(['/items', '/things'], items);
+all.all('/any', (q, r) => r.end());
+app.use('/api', (q, r, next) => next(), all);
+app.get(['/x', '/y/:id'], (q, r) => r.end());
+app.get(/^\\/pattern/, (q, r) => r.end());`;
+  const url = pathToFileURL(join(import.meta.dirname, '../node_modules/express5/index.js')).href;
+  const { default: express } = await import(url);
+  const app = new Function('express', `const app = express();${code}\nreturn app;`)(express);
+  const lines = ({ routes }) => names(routes.map(({ method, path }) => `${method} ${path}`));
+  const [running, written] = [findRoutes(app), read(code)];
+  assert.equal(running.routes.length, 11);
+  assert.deepEqual(lines(written), lines(running));
+  assert.equal(written.unreadableRoutes, running.unreadableRoutes);
+});
+
+test('says what it can’t tell, instead of guessing', () => {
+  const { routes } = read(`
+app.post('/a', (q, r) => { save(q.body); r.json(result); });
+app.post('/b', (q, r) => { q.body.toString(); r.end(); });
+app.post('/c', (q, r) => r.sendStatus(204));
+app.post('/d', external.handler);`);
+  assert.deepEqual(
+    routes.map(({ body, gives }) => [body, gives]),
+    [
+      [null, null],
+      [null, null],
+      [[], []],
+      [null, null],
+    ],
+  );
+});
+
+test('leaves out what looks like a secret, and what FlowCore would refuse', () => {
+  const secret = ['sk', '_live_', 'aB3dE6gH9jK2mN5p'].join('');
+  const { routes, errors, name } = read(
+    `app.post('/hooks/${secret}', (q, r) => {
+  const { ${secret}, amount } = q.body;
+  if (!amount) return r.status(400).json({ error: 'NO_AMOUNT', message: 'Ask owner@example.com for {{ it }}' });
+  if (amount > 9) return r.status(400).json({ error: 'TOO_MUCH', message: 'Less,\\nplease' });
+  r.json({ ok: true });
+});
+app.get('/{{ odd }}', (q, r) => r.end());`,
+    { 'package.json': `{"name":"{{ app }}","dependencies":{"express":"5"}}` },
+  );
+  assert.deepEqual(
+    routes.map(({ path, body }) => [path, body.map((field) => field.name)]),
+    [['/hooks/[hidden]', ['amount']]],
+  );
+  assert.deepEqual(
+    errors.map(({ message }) => message),
+    [null, 'Less, please'],
+  );
+  assert.equal(name, null);
+});
+
+test('stays within the limits, however large the backend is', () => {
+  const count = 1_500;
+  const text = 'word '.repeat(80);
+  const { routes, unreadableRoutes, errors, ...rest } = read(
+    Array.from(
+      { length: count },
+      (_, index) =>
+        `app.get('/route-${index}/${'long-'.repeat(20)}', (q, r) => r.status(400).json({ error: 'ERROR_${index}', message: '${text}' }));`,
+    ).join('\n'),
+  );
+  const all = { routes, unreadableRoutes, errors, ...rest };
+  assert.ok(Buffer.byteLength(JSON.stringify(all)) <= BACKEND_LIMITS.bytes);
+  assert.ok(routes.length > 500 && routes.length <= BACKEND_LIMITS.routes);
+  assert.equal(unreadableRoutes, Math.min(count - routes.length, BACKEND_LIMITS.routes));
+  assert.ok(errors.every(({ message }) => message.length <= BACKEND_LIMITS.messageLength));
+});
+
+test('never fails, whatever is in the files', () => {
+  assert.equal(readBackend([]).framework, null);
+  for (const text of ['null', '[]', '{', '{"dependencies":null}', '{"name":{}}'])
+    assert.equal(read('', { 'package.json': text, 'vercel.json': text, 'tsconfig.json': text }).name, null);
+  read(`import a from './server.js'; const b = b; const c = d, d = c; app.use(app, b, c); app.get(b, c);`);
+  read(`app.get('/deep', ${'('.repeat(3_000)}1${')'.repeat(3_000)});`);
+  read(
+    `const f = () => f(); const g = { ...g }; app.get('/' + g.x + f(), f, g.y); class A extends A {}; new A();`,
+  );
+  // The samples, with a part missing in many places.
+  let step = 7;
+  for (const folder of folders) {
+    const { files } = readFolder(join(samples, folder));
+    for (let round = 0; round < 25; round++) {
+      step = (step * 48_271) % 2_147_483_647;
+      const broken = files.map(({ path, text }, index) => {
+        const from = (step >> (index % 8)) % (text.length + 1);
+        return { path, text: text.slice(0, from) + text.slice(from + (step % 40)) };
+      });
+      assert.ok(Array.isArray(readBackend(broken).routes));
+    }
+  }
+});
+
+test('reads only what belongs to a backend', () => {
+  for (const path of [
+    'package.json',
+    'apps/api/tsconfig.json',
+    'src/server.ts',
+    'lib/a.cjs',
+    'db/001.sql',
+    'prisma/schema.prisma',
+    'api/index.js',
+  ])
+    assert.ok(isWanted(path), path);
+  for (const path of [
+    '.env',
+    '.env.js',
+    'config/.secrets.js',
+    '.git/config.js',
+    'node_modules/express/index.js',
+    'client/src/main.js',
+    'src/server.test.ts',
+    'tests/a.js',
+    'dist/server.js',
+    'src/types.d.ts',
+    'public/jquery.min.js',
+    'src/App.tsx',
+    'keys.json',
+    'README.md',
+  ])
+    assert.ok(!isWanted(path), path);
+});
+
+test('finds the folder of the backend in a larger project', () => {
+  const files = [
+    { path: 'package.json', text: '{"workspaces":["apps/*"]}' },
+    { path: 'apps/web/package.json', text: '{"dependencies":{"next":"16"}}' },
+    { path: 'apps/api/package.json', text: '{"name":"api","dependencies":{"express":"5"}}' },
+    { path: 'apps/api/index.js', text: "require('express')().get('/a', (q, r) => r.end())" },
+  ];
+  assert.deepEqual(findApps(files), ['apps/api']);
+  const { name, routes } = readBackend(inFolder(files, 'apps/api'));
+  assert.deepEqual([name, routes[0].path, routes[0].at], ['api', '/a', 'index.js:1']);
+  assert.deepEqual(findApps([{ path: 'package.json', text: files[2].text }]), ['']);
+});
