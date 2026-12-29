@@ -165,7 +165,7 @@ test('never fails, whatever is in the files', () => {
   for (const text of ['null', '[]', '{', '{"dependencies":null}', '{"name":{}}'])
     assert.equal(read('', { 'package.json': text, 'vercel.json': text, 'tsconfig.json': text }).name, null);
   const odd = JSON.stringify({ dependencies: { express: `5.0.${'1'.repeat(500)}` } });
-  assert.deepEqual(read('', { 'package.json': odd }).framework, { name: 'express', version: null });
+  assert.deepEqual(read(`app.get('/a', b);`, { 'package.json': odd }).framework, { name: 'express', version: null });
   read(`import a from './server.js'; const b = b; const c = d, d = c; app.use(app, b, c); app.get(b, c);`);
   read(`app.get('/deep', ${'('.repeat(3_000)}1${')'.repeat(3_000)});`);
   read(
