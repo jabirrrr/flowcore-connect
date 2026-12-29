@@ -15,18 +15,20 @@ Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). F
 
    It asks for the key, shows what it will change, and writes it after your yes:
 
-   - `.env` gets the address and the key. If Git doesn't ignore that file yet, `.gitignore` gets a line.
+   - `.env` gets the address and the key. `.gitignore` gets a line, unless Git already ignores that file.
    - The start file of your app gets one line at the top: `import 'flowcore-connect/auto';`
 
 3. Start your app as always.
 
 When you made a new key in FlowCore, run `npx flowcore-connect init --new-key`. The old one stops working at once.
 
+These files have to be saved as UTF-8. If one isn't, the command says so and writes nothing.
+
 You need Node.js 20.19 or newer. The package has no dependencies.
 
 ## By hand
 
-Instead of the line, you can call it yourself, after the last route was added. Do this where the app never calls `listen`, for example on Vercel.
+Instead of the line, you can call it yourself, after the last route was added. Do this where the app never calls `listen`, for example on Vercel, and when one process has several Express apps: the line connects only the first one that listens, and says so. Each of the others needs a key of its own.
 
 ```js
 import express from 'express';
@@ -61,13 +63,13 @@ or `flowcore.preview(app)`. It is this, and nothing else:
 - the name in your `package.json`
 - the versions of Node.js, Express and this package
 - the method and address of each route, such as `GET /clients/:id`
-- how many routes it couldn't write down
+- how many routes aren't in that list
 
-It never sends values, settings, code, or anything from requests or your database. Some apps have secret addresses such as `/hooks/<random>`. A part that looks like a secret is sent as `[hidden]`.
+It never sends values, settings, code, or anything from requests or your database. Some apps have secret addresses such as `/hooks/<random>`. A part that looks like a secret, or like an email address, is sent as `[hidden]`.
 
 ## When something goes wrong
 
-Your app isn't affected. `connect` never throws, and it takes 5 seconds at most.
+Your app isn't affected. `connect` never throws. It takes 5 seconds at most, so an app that waits for it can start that much later. With `flowcore-connect/auto`, nothing waits.
 
 - **FlowCore can't be reached, or is busy:** it tries again after 10 seconds, 1 minute, 10 minutes, and then every hour. This doesn't keep your process alive.
 - **FlowCore refuses the message,** for example because the key was replaced: it says why, once, and stops.
@@ -76,6 +78,8 @@ Your app isn't affected. `connect` never throws, and it takes 5 seconds at most.
 
 - Routes that are added later than the server starts to listen, or after `connect` was called.
 - Routes whose address is a regular expression, or a router that is mounted at one. They are counted.
+- Routes with control characters, characters that nobody can see, or `{{` in their address. They are counted.
+- More than 1,000 routes, or 100 KB. The rest is counted, up to 1,000. After 3,000 addresses it stops looking, so that your app starts without a pause.
 - An Express app that is mounted inside another one. Express doesn't give it out. It is counted as one.
 - With Express 5, routers need the package `router` 2.3 or newer. Express 5.3 has it.
 

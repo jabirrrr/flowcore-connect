@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ENVIRONMENTS, type Environment, LIMITS, looksSecret } from './protocol.js';
+import { ENVIRONMENTS, type Environment, isOdd, LIMITS, looksSecret } from './protocol.js';
 
 /** The folder of the app that runs: the nearest one with a package.json, above its start file. */
 export function projectFolder(
@@ -26,11 +26,17 @@ export function readPackage(folder: string): Record<string, unknown> {
 const VERSION = /^\d+\.\d+\.\d+(?:-[\w.]{1,20})?/;
 const versionIn = (value: unknown): string | null => {
   const version = typeof value === 'string' ? VERSION.exec(value)?.[0] : undefined;
-  return version && !looksSecret(version) ? version : null;
+  return version && version.length <= LIMITS.versionLength && !looksSecret(version) ? version : null;
 };
 
 export function describeProject(folder: string) {
   const { name } = readPackage(folder);
+  const sendable =
+    typeof name === 'string' &&
+    name !== '' &&
+    name.length <= LIMITS.nameLength &&
+    !looksSecret(name) &&
+    !isOdd(name);
   let express: string | null = null;
   try {
     const require = createRequire(join(folder, 'package.json'));
@@ -39,10 +45,7 @@ export function describeProject(folder: string) {
     // Bundled, or installed somewhere else. The version is only shown.
   }
   return {
-    name:
-      typeof name === 'string' && name && name.length <= LIMITS.nameLength && !looksSecret(name)
-        ? name
-        : null,
+    name: sendable ? name : null,
     node: versionIn(process.versions.node) ?? '0.0.0',
     framework: { name: 'express' as const, version: express },
   };
@@ -78,7 +81,10 @@ export function checkAddress(address: string): string {
   try {
     url = new URL(address);
   } catch {
-    throw new Error(`"${address}" is not a web address`);
+    // Without repeating it. Somebody may have pasted the key here.
+    throw new Error(
+      'The address of FlowCore is not a web address. One looks like https://flowcore.example.com',
+    );
   }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {

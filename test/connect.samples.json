@@ -38,7 +38,14 @@
       ["9f86d081884c7d", "659a2feaa0c55ad015"],
       ["6f1c2a52-7a3e-", "4b0a-9d5e-2f6f4c1b7a10"],
       ["q7Wn3ZkP", "x9Lm2VbR"],
-      ["aB3dE6gH", "9jK2mN5pQ8s"]
+      ["aB3dE6gH", "9jK2mN5pQ8s"],
+      ["razorpay-webhook-", "7736fa6368a13072", "22fc245a1c2b0bad"],
+      ["webhook_", "e5fc62c49f457094", "d7d576685fc17bf7"],
+      ["5ob1qhpivplc", "m19ufvse637a"],
+      ["01XQHKDQRX0QT", "CTVSK72WSWC5G"],
+      ["130bf248", "0b8593aa"],
+      ["33729036", "2235f627"],
+      ["priya.s", "@example.com"]
     ],
     "kept": [
       ["appointments"],
@@ -50,7 +57,39 @@
       ["monthly-report-2026-12-29"],
       ["v1.2.3"],
       ["internationalization"],
-      ["oauth2-callback-google"]
+      ["oauth2-callback-google"],
+      [":id([0-9a-f]{24})"],
+      [":id([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"],
+      ["getGSTR1AndGSTR3BReport"],
+      ["resetPasswordV2ForUser"],
+      ["W3CSVGToPDFV2"],
+      ["1099-k-1099-misc-w2-w9"],
+      ["report-2024-Q1-vs-2023-Q4"],
+      ["iso-8601-to-rfc-3339"],
+      ["web3-eth-erc20-bep20"],
+      ["h264-to-h265-1080p-60fps"],
+      ["md5-sha1-sha256"],
+      ["decade-facade-acceded"],
+      ["react@18.2.0"],
+      [":name@:version.json"]
     ]
+  },
+  "text": {
+    "about": "Parts of a name or an address. FlowCore refuses the odd ones, so the SDK doesn't send them.",
+    "odd": [
+      "a\nb",
+      "a\u001b[31mb",
+      "a\u0085b",
+      "a\u00adb",
+      "a\u200bb",
+      "a\u202eb",
+      "a\u2028b",
+      "a\u2066b",
+      "a\u3164b",
+      "a\ufeffb",
+      "a\udb40\udc41b",
+      "{{ token }}"
+    ],
+    "plain": ["files{.:ext}", "{:name}", "a b", "a}}b", "Käse", "दुकान", "注文", "🛒"]
   }
 }

@@ -1,4 +1,4 @@
-import { hideSecrets, LIMITS, type Method, METHODS, type Route } from './protocol.js';
+import { hideSecrets, isOdd, LIMITS, type Method, METHODS, type Route } from './protocol.js';
 
 /** What this file reads of an Express app or router. Express keeps it to itself, so all of it may be missing. */
 interface Layer {
@@ -39,7 +39,21 @@ function routerOf(app: unknown): WithStack | undefined {
   }
 }
 
-export const isExpressApp = (app: unknown): boolean => routerOf(app) !== undefined;
+export function isExpressApp(app: unknown): boolean {
+  try {
+    return routerOf(app) !== undefined;
+  } catch {
+    return false; // Something else, with a property that throws when it is read.
+  }
+}
+
+/**
+ * How many addresses are looked at. It is more than FlowCore takes, and a few routers that are mounted in
+ * each other twice make millions. The app waits meanwhile.
+ */
+const MAX_ADDRESSES = 3_000;
+/** Checking a pattern with many parameters can take very long. */
+const MAX_PARAMETERS = 20;
 
 /**
  * Where a router is mounted: one or more addresses, or undefined when it can't be written down. Express 4
@@ -52,9 +66,11 @@ function mountsOf(layer: Layer): string[] | undefined {
     return paths.every((path) => typeof path === 'string') ? (paths as string[]) : undefined;
   }
   const { regexp, keys = [] } = layer;
-  if (!regexp) return undefined;
+  if (!regexp || keys.length > MAX_PARAMETERS) return undefined;
   let parameter = 0;
-  const paths = regexp.source.split(/\|(?=\^)/).map((source) => {
+  const sources = regexp.source.split(/\|(?=\^)/);
+  if (sources.length > LIMITS.routes) return undefined;
+  const paths = sources.map((source) => {
     // What Express puts around the address. Anything else was written as a pattern by the app.
     const inner = /^\^(.*?)\\\/\?\(\?=\\\/\|\$\)$/.exec(source)?.[1];
     const path = inner
@@ -86,6 +102,7 @@ function methodsOf(methods: Record<string, boolean> = {}): Method[] {
 export function findRoutes(app: unknown): FoundRoutes {
   const found = new Map<string, Route>();
   let unreadable = 0;
+  let left = MAX_ADDRESSES;
 
   const read = ({ stack }: WithStack, prefixes: string[] | undefined, above: WithStack[]) => {
     for (const layer of stack) {
@@ -93,13 +110,14 @@ export function findRoutes(app: unknown): FoundRoutes {
         const paths = [layer.route.path].flat(Infinity);
         const methods = methodsOf(layer.route.methods);
         for (const path of paths) {
-          if (!prefixes || typeof path !== 'string' || methods.length === 0) {
+          left -= prefixes?.length ?? 1;
+          if (left < 0 || !prefixes || typeof path !== 'string' || methods.length === 0) {
             unreadable++;
             continue;
           }
           for (const prefix of prefixes) {
             const full = hideSecrets(join(prefix, path));
-            if (full.length > LIMITS.pathLength) {
+            if (full.length > LIMITS.pathLength || isOdd(full)) {
               unreadable++;
               continue;
             }
@@ -108,7 +126,12 @@ export function findRoutes(app: unknown): FoundRoutes {
         }
       } else if (hasStack(layer.handle)) {
         if (above.includes(layer.handle)) continue;
-        const mounts = mountsOf(layer);
+        const mounts = left > 0 ? mountsOf(layer) : undefined;
+        left -= 1 + (mounts?.length ?? 0) * (prefixes?.length ?? 0);
+        if (left < 0) {
+          unreadable++;
+          continue;
+        }
         const inside = mounts && prefixes?.flatMap((prefix) => mounts.map((mount) => join(prefix, mount)));
         read(layer.handle, inside, [...above, layer.handle]);
       } else if (layer.name === 'mounted_app') {
@@ -120,9 +143,10 @@ export function findRoutes(app: unknown): FoundRoutes {
   const router = routerOf(app);
   if (!router) throw new TypeError('This is not an Express app');
   read(router, [''], [router]);
-  const routes = [...found.values()];
-  return {
-    routes: routes.slice(0, LIMITS.routes),
-    unreadableRoutes: Math.min(unreadable + Math.max(0, routes.length - LIMITS.routes), LIMITS.routes),
-  };
+  let bytes = 1_024; // The rest of the description needs less.
+  const routes = [...found.values()].slice(0, LIMITS.routes).filter((route) => {
+    bytes += Buffer.byteLength(JSON.stringify(route)) + 1;
+    return bytes <= LIMITS.manifestBytes;
+  });
+  return { routes, unreadableRoutes: Math.min(unreadable + found.size - routes.length, LIMITS.routes) };
 }
