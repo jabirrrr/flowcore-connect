@@ -1,6 +1,6 @@
 import { clean } from './clean.js';
 import { findTables, sqlInCode, tablesInCode } from './data.js';
-import type { Backend, BackendRoute, Job, SourceFile } from './findings.js';
+import { type Backend, BACKEND_LIMITS, type BackendRoute, type Job, type SourceFile } from './findings.js';
 import { lineOf, type Node, Program } from './program.js';
 import { findRoutes } from './routes.js';
 import { Work } from './work.js';
@@ -37,7 +37,8 @@ export function readBackend(files: readonly SourceFile[]): Backend {
   const program = new Program(files);
   const { name, dependencies } = packageOf(files);
   const modules = program.open(/\bexpress\b|\.listen\(/);
-  const { routes, unreadable } = findRoutes(program, modules);
+  const { routes: every, unreadable } = findRoutes(program, modules);
+  const routes = every.slice(0, BACKEND_LIMITS.routes);
   const all = [...new Set([...modules, ...program.open(/\bcreateTable\b|\bmongoose\b|\bCREATE TABLE\b/)])];
   const written = findTables([...sqlInCode(all), ...files]);
   const made = tablesInCode(program, all);
@@ -71,15 +72,14 @@ export function readBackend(files: readonly SourceFile[]): Backend {
 
   withoutCommon(found, (index, key) => new Set(work.own(routes[index]!).flatMap((one) => [...one[key]])));
 
-  const version = /\d+\.\d+\.\d+/.exec(
-    String((dependencies as Record<string, unknown> | undefined)?.express ?? ''),
-  )?.[0];
+  const wanted = (dependencies as Record<string, unknown> | undefined)?.express;
+  const version = typeof wanted === 'string' ? /\d+\.\d+\.\d+/.exec(wanted)?.[0] : undefined;
   return clean({
     name: typeof name === 'string' ? name : null,
     framework: found.length > 0 ? { name: 'express', version: version ?? null } : null,
     files: program.opened.length,
     routes: found,
-    unreadableRoutes: unreadable,
+    unreadableRoutes: unreadable + every.length - routes.length,
     errors: work.errors(),
     tables,
     states,
@@ -95,7 +95,9 @@ function findJobs(files: readonly SourceFile[], program: Program): Job[] {
       crons?: { path?: unknown; schedule?: unknown }[];
     };
     for (const { path, schedule } of Array.isArray(crons) ? crons : [])
-      if (typeof path === 'string' && typeof schedule === 'string') jobs.push({ schedule, path });
+      // What follows the question mark is often a secret: /api/cron?key=…
+      if (typeof path === 'string' && typeof schedule === 'string')
+        jobs.push({ schedule, path: path.replace(/[?#][\s\S]*/, '') });
   } catch {
     // Not valid JSON.
   }

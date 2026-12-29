@@ -1,5 +1,6 @@
 import { joinPaths as join } from '../express.js';
 import { type Method, METHODS } from '../protocol.js';
+import { BACKEND_LIMITS as LIMITS } from './findings.js';
 import {
   bare,
   isCall,
@@ -123,7 +124,9 @@ export function findRoutes(
   const isText = (module: Module, node: Node) =>
     !isFn(bare(node)) &&
     (program.texts(module, node) !== undefined ||
-      program.resolve(module, node)?.node.type === 'RegExpLiteral');
+      /^(RegExp|String|Template)Literal$|^BinaryExpression$/.test(
+        program.resolve(module, node)?.node.type ?? '',
+      ));
   /** One or more addresses, or undefined when one of them can't be told. */
   const pathsOf = (module: Module, node: Node): string[] | undefined => {
     const list = program.list(module, node);
@@ -190,12 +193,20 @@ export function findRoutes(
 
   const found = new Map<string, FoundRoute>();
   let unreadable = 0;
+  // Routers inside routers can stand for more addresses than anybody could read.
+  let left = 20_000;
   type Check = { paths: string[]; check: Value };
   const read = (router: Node, prefixes: string[] | undefined, above: Node[], outer: Check[]) => {
     const checks = [...outer];
     for (const entry of entries.get(router) ?? []) {
       const { paths } = entry;
-      const full = paths && prefixes?.flatMap((prefix) => paths.map((path) => join(prefix, path)));
+      left -= (paths?.length ?? 1) * (prefixes?.length ?? 1);
+      if (left < 0) {
+        unreadable++;
+        return;
+      }
+      let full = paths && prefixes?.flatMap((prefix) => paths.map((path) => join(prefix, path)));
+      if (full?.some((path) => path.length > LIMITS.pathLength)) full = undefined;
       if (entry.kind === 'mount') {
         if (!above.includes(entry.router)) read(entry.router, full, [...above, entry.router], checks);
       } else if (entry.kind === 'before') {

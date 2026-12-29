@@ -143,6 +143,143 @@ app.get('/{{ odd }}', (q, r) => r.end());`,
   assert.equal(name, null);
 });
 
+test('sends names, never a value that happens to stand next to them', () => {
+  const { jobs, services, errors } = read(
+    `app.get('/a', async (q, r) => {
+  await fetch('https://svc.deploy:Pa55phrase@api.partner.example/v1');
+  r.status(500).json({ code: 'OOPS_ONE', headers: { authorization: 'some plain words' }, note: 'more words' });
+});
+app.get('/b', (q, r) => r.status(404).json({ code: 'NOT_THERE', error: 'It is gone' }));`,
+    {
+      'vercel.json': JSON.stringify({
+        crons: [{ path: '/api/cron?secret=winter-garden-2024', schedule: '0 5 * * *' }],
+      }),
+    },
+  );
+  assert.deepEqual(jobs, [{ schedule: '0 5 * * *', path: '/api/cron' }]);
+  assert.deepEqual(services, ['api.partner.example']);
+  assert.deepEqual(
+    errors.map(({ name, message }) => [name, message]),
+    [
+      ['OOPS_ONE', null],
+      ['NOT_THERE', 'It is gone'],
+    ],
+  );
+});
+
+test('never cuts an emoji in half', () => {
+  const { errors } = read(
+    `app.get('/a', (q, r) => r.status(400).json({ error: 'TOO_LONG', message: 'a ${'🙂'.repeat(200)}' }));
+app.get('/b', (q, r) => r.status(400).json({ error: 'ALSO_LONG', message: 'an ${'🙂'.repeat(200)}' }));`,
+  );
+  assert.equal(errors.length, 2);
+  for (const { message } of errors) assert.ok(message.isWellFormed() && message.endsWith('🙂…'), message);
+});
+
+test('takes a name that every object has for an ordinary name', () => {
+  const { routes, framework } = read(
+    `import z from 'zod'; import c from 'constructor';
+const body = z.object({ a: z.toString(), b: z.string() });
+app.post('/a', (q, r) => { const { a } = body.parse(q.body); c(a); r.json({ ok: true }); });`,
+    { 'package.json': '{"dependencies":{"express":{"toString":1,"valueOf":1}}}' },
+  );
+  assert.deepEqual(
+    routes[0].body.map(({ name, type }) => [name, type]),
+    [
+      ['a', null],
+      ['b', 'string'],
+    ],
+  );
+  assert.deepEqual(framework, { name: 'express', version: null });
+});
+
+test('reads tables as they are written in different places', () => {
+  const { tables, states } = read('', {
+    'a.sql': `/* CREATE TABLE no (id int); */ CREATE TABLE orders ( -- CREATE TABLE neither (id int);
+  id int, note text DEFAULT 'https://example.com/*',
+  status text CHECK (status IN ('new', 'on hold (paid)', 'can''t')), size int CHECK (size IN (1, 2)));
+CREATE TABLE "public"."visits" (id int,
+  kind text, CONSTRAINT k CHECK (((kind)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))));
+DO $$ BEGIN CREATE TYPE mood AS ENUM ( 'very good', 'bad' ); END $$;
+ALTER TABLE visits ADD COLUMN mood mood;
+CREATE TABLE after_it (id int);`,
+    'schema.prisma': `enum Role {\n  ADMIN // all\n  STAFF\n}\n
+model User {
+  id    Int    @id
+  extra Json   @default("{}")
+  role  Role
+  posts Post[]
+  @@index([id])
+}
+model Post {\n  id Int @id\n  by User\n}`,
+  });
+  assert.deepEqual(Object.fromEntries(tables.map(({ name, columns }) => [name, columns])), {
+    orders: ['id', 'note', 'status', 'size'],
+    visits: ['id', 'kind', 'mood'],
+    after_it: ['id'],
+    User: ['id', 'extra', 'role'],
+    Post: ['id'],
+  });
+  assert.deepEqual(Object.fromEntries(states.map((one) => [`${one.table}.${one.column}`, one.values])), {
+    'orders.status': ['new', 'on hold (paid)', "can't"],
+    'visits.kind': ['a', 'b'],
+    'visits.mood': ['very good', 'bad'],
+    'User.role': ['ADMIN', 'STAFF'],
+  });
+});
+
+test('counts an address that it can’t tell, instead of leaving out its beginning', () => {
+  const { routes, unreadableRoutes } = read(
+    `const inner = express.Router(); inner.get('/a', x);
+app.use(\`/\${version}\`, inner); app.use('/${'long'.repeat(100)}', inner); app.get('/b', x);`,
+  );
+  assert.deepEqual(
+    routes.map(({ path }) => path),
+    ['/b'],
+  );
+  assert.equal(unreadableRoutes, 2);
+});
+
+describe('stays quick and small with code that was written to be slow', () => {
+  const fill = (text) => text.repeat(Math.floor(200_000 / text.length));
+  const doubled = (line) => Array.from({ length: 40 }, (_, index) => line(index + 1, index)).join('\n');
+  const hostile = {
+    'brackets in SQL that never close': ['a.sql', fill('CREATE TABLE a(')],
+    'tables inside tables': ['a.sql', 'CREATE TABLE a('.repeat(13_000) + ')'.repeat(13_000)],
+    'lists of words that never close': ['a.sql', fill('CREATE TYPE a AS ENUM (')],
+    'checks that never close': ['a.sql', `ALTER TABLE a ${fill('check(b=any(array[')}`],
+    'quotes in a list': ['a.sql', `CREATE TABLE a (b text check (b in (${"'".repeat(200_001)}`],
+    'comments that never close': ['a.sql', fill('/*')],
+    'spaces in SQL': ['a.sql', `CREATE TABLE a (b text check${' '.repeat(200_000)}`],
+    'empty lines in a Prisma schema': ['a.prisma', '\n'.repeat(200_000)],
+    'models that never close': ['a.prisma', fill('model a{\n')],
+    'an address made of itself': [
+      'b.js',
+      `const s0 = '${'a'.repeat(200)}';\n${doubled((next, last) => `const s${next} = \`${`\${s${last}}`.repeat(50)}\`;`)}
+app.get(s2, x); app.get(s7, x); app.get(s40, x);`,
+    ],
+    'routers inside routers': [
+      'b.js',
+      `const r0 = express.Router(); r0.get('/end', x);\n${doubled(
+        (next, last) =>
+          `const r${next} = express.Router(); r${next}.use('/a', r${last}); r${next}.use('/b', r${last});`,
+      )}\napp.use('/x', r40);`,
+    ],
+  };
+  for (const [name, [path, text]] of Object.entries(hostile))
+    test(name, () => {
+      const code = path.endsWith('.js')
+        ? { [path]: `import express from 'express';\nconst app = express();\n${text}` }
+        : { [path]: text };
+      const before = performance.now();
+      const { routes } = read(`app.get('/ok', x);`, code);
+      const took = performance.now() - before;
+      assert.ok(routes.some((route) => route.path === '/ok'));
+      // Before this was fixed, each of them took from ten seconds to forever.
+      assert.ok(took < 2_000, `took ${Math.round(took)} ms`);
+    });
+});
+
 test('stays within the limits, however large the backend is', () => {
   const count = 1_500;
   const text = 'word '.repeat(80);

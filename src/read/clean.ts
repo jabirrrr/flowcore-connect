@@ -26,7 +26,9 @@ const route = (found: BackendRoute): BackendRoute => ({
 function sentence(text: string | null): string | null {
   const line = printable(text ?? '').trim();
   if (line === '' || isOdd(line) || looksSecret(line)) return null;
-  return line.length > LIMITS.messageLength ? `${line.slice(0, LIMITS.messageLength - 1)}…` : line;
+  if (line.length <= LIMITS.messageLength) return line;
+  // Never through the middle of an emoji: half of one can't be saved.
+  return `${line.slice(0, LIMITS.messageLength - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
 
 /**

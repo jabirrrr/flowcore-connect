@@ -88,7 +88,7 @@ export function schemaFields(program: Program, module: Module, code: Node, depth
       if (!name || property.type !== 'ObjectProperty') continue;
       const links = chainOf(program, shape.module, property.value)?.links ?? [];
       const names = links.map((link) => link.name);
-      const kind = names.find((link) => link in TYPES);
+      const kind = names.find((link) => Object.hasOwn(TYPES, link));
       const literal = links[0]?.name === 'literal' ? links[0].given[0]?.type : undefined;
       const has = (...wanted: string[]) => names.some((link) => wanted.includes(link));
       const free = has('optional', 'default', 'nullish', 'notRequired', 'prefault', 'catch');

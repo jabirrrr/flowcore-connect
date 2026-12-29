@@ -33,17 +33,24 @@ const SERVICES: Record<string, string> = {
   '@octokit/rest': 'api.github.com',
   cloudinary: 'api.cloudinary.com',
 };
+/** The server in an address, without a name and password in front of it. */
+const ADDRESS = /https?:\/\/(?:[^\s/@]*@)?([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,20})(?![^\s/]*@)/gi;
 const CALLS_OUT =
   /^(axios|got|node-fetch|undici|ky|superagent|needle|request|request-promise|https?|node:https?)$/;
 /** ORDER_NOT_FOUND or order_not_found: a name for an error, not a sentence. */
 const NAMED = /^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+)$/;
 const WORD = /^[A-Z]{4,}$/;
 const ERROR_CLASS = /(Error|Exception|Problem|Fault)$/;
+/** What holds a sentence for people. A header or a setting next to it can hold anything. */
+const SENTENCE_KEY = /^(message|msg|error|errors|description|title|text|details?|reason|hint|userMessage)$/;
 const ERROR_KEY = /^(code|error|errorCode|error_code|type|reason|name)$/;
 const HTTP_STATUS = (value: unknown): value is number =>
   typeof value === 'number' && value >= 400 && value <= 599;
 const GUARD =
   /^(..?$|parse|validate|check|assert|require|ensure|verify|is[A-Z]|has[A-Z]|can[A-Z]|must[A-Z]|allow|wrap|async|to[A-Z]|log|now)|(Only|Allowed|Required)$/;
+
+/** What is known about a value by its name. */
+type Hints = Map<string, { type?: Field['type']; required?: boolean }>;
 
 /** What one function does by itself, and which others it uses. */
 interface Facts {
@@ -84,6 +91,7 @@ export class Work {
   readonly #models: Map<string, string>;
   readonly #facts = new Map<Node, Facts>();
   readonly #makers = new Map<Node, boolean>();
+  readonly #hinted = new Map<Node, Hints>();
   readonly #errors = new Map<string, BackendError>();
   /** Errors with more than one message. */
   readonly #varied = new Set<string>();
@@ -374,7 +382,7 @@ export class Work {
       if (!isMember(at)) break;
     }
     const from = made?.from ?? direct?.from;
-    if (from && SERVICES[from]) facts.services.add(SERVICES[from]);
+    if (from && Object.hasOwn(SERVICES, from)) facts.services.add(SERVICES[from]!);
     const global = root.type === 'Identifier' && root.name === 'fetch' && !program.binding(module, root);
     if (!global && !(from && CALLS_OUT.test(from))) return;
     const hosts = [
@@ -394,7 +402,7 @@ export class Work {
     for (const node of inside(code, (inner) => !isFn(inner))) {
       if (node.type === 'StringLiteral' || node.type === 'TemplateElement') {
         const text = node.type === 'StringLiteral' ? node.value : node.value.raw;
-        for (const [, host = ''] of text.matchAll(/https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi))
+        for (const [, host = ''] of text.matchAll(ADDRESS))
           if (!/^[\d.]+$/.test(host)) found.push(host.toLowerCase());
       } else if (isMember(node) || (node.type === 'Identifier' && !this.#isName(node))) {
         const binding = program.binding(module, node);
@@ -512,7 +520,8 @@ export class Work {
     const text = (value: string, key?: string) => {
       const named = NAMED.test(value) || (WORD.test(value) && (key === undefined || ERROR_KEY.test(key)));
       if (named && (key === undefined || ERROR_KEY.test(key))) name ??= value;
-      else if (/\s/.test(value.trim())) message ??= value.trim();
+      else if (/\s/.test(value.trim()) && (key === undefined || SENTENCE_KEY.test(key)))
+        message ??= value.trim();
     };
     const take = (where: Module, node: Node, key?: string, depth = 0) => {
       const at = bare(node);
@@ -567,13 +576,14 @@ export class Work {
         if (known < 2 || known * 2 < entries.length) continue;
         for (const { name, value } of entries) {
           const error = this.#errors.get(name) ?? { name, status: null, message: null };
-          const take = (part: Node) => {
+          const take = (part: Node, key?: string) => {
             if (part.type === 'NumericLiteral' && HTTP_STATUS(part.value)) error.status ??= part.value;
-            else if (part.type === 'StringLiteral' && /\s/.test(part.value.trim()))
-              error.message ??= part.value;
-            else if (part.type === 'ObjectExpression')
+            else if (part.type === 'StringLiteral') {
+              if (/\s/.test(part.value.trim()) && (key === undefined || SENTENCE_KEY.test(key)))
+                error.message ??= part.value;
+            } else if (part.type === 'ObjectExpression')
               for (const property of part.properties)
-                if (property.type === 'ObjectProperty') take(property.value);
+                if (property.type === 'ObjectProperty') take(property.value, keyOf(property) ?? '');
           };
           take(value);
           this.#errors.set(name, error);
@@ -676,11 +686,11 @@ export class Work {
   }
 
   /** What a function says about its values by how it checks them. */
-  #hints({
-    module,
-    node: fn,
-  }: Value & { node: Fn }): Map<string, { type?: Field['type']; required?: boolean }> {
-    const hints = new Map<string, { type?: Field['type']; required?: boolean }>();
+  #hints({ module, node: fn }: Value & { node: Fn }): Hints {
+    const known = this.#hinted.get(fn);
+    if (known) return known;
+    const hints: Hints = new Map();
+    this.#hinted.set(fn, hints);
     const hint = (code: Node | undefined, about: { type?: Field['type']; required?: boolean }) => {
       if (!code) return;
       const at = bare(code);

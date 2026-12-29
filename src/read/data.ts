@@ -2,7 +2,16 @@ import type { SourceFile, States, Table } from './findings.js';
 import { bare, inside, isCall, isMember, keyOf, type Module, type Node, type Program } from './program.js';
 
 const NAME = '(?:ONLY\\s+)?(?:["`[]?\\w+["`\\]]?\\.)?["`[]?(\\w+)["`\\]]?';
-const quoted = (text: string) => [...text.matchAll(/'((?:[^']|'')*)'/g)].map(([, value = '']) => value);
+const quoted = (text: string) =>
+  [...text.matchAll(/'([^']*(?:''[^']*)*)'/g)].map(([, value = '']) => value.replaceAll("''", "'"));
+/** One or more words in quotes: 'a', 'b'. PostgreSQL adds a type to each when it writes them back. */
+const WORDS = "'[^']*(?:''[^']*)*'(?:::[\\w ]+)?";
+const LIST = `(${WORDS}(?: ?, ?${WORDS})*)`;
+/** status IN ('a', 'b'), or as PostgreSQL writes it back: status = ANY (ARRAY['a', 'b']) */
+const CHECK = new RegExp(
+  `CHECK ?\\( ?\\(*["\`]?(\\w+)["\`]?\\)?(?:::\\w+)? ?(?:IN ?\\(|= ?ANY ?\\(+ ?ARRAY ?\\[) ?${LIST} ?[)\\]]`,
+  'gi',
+);
 const NO_COLUMN = /^(primary|foreign|unique|constraint|check|exclude|key|index|fulltext|like|period)$/i;
 
 /** Cuts at commas that aren't inside brackets or quotes. */
@@ -26,14 +35,29 @@ function parts(text: string): string[] {
   return [...found, text.slice(from)].map((part) => part.trim()).filter(Boolean);
 }
 
-/** What stands in the brackets that open at this place. */
-function bracket(text: string, open: number): string {
-  let depth = 0;
-  for (let at = open; at < text.length; at++) {
-    if (text[at] === '(') depth++;
-    else if (text[at] === ')' && --depth === 0) return text.slice(open + 1, at);
+/** Where each bracket that opens is closed again. Those that never are, are left out. */
+function brackets(text: string): Map<number, number> {
+  const closed = new Map<number, number>();
+  const open: number[] = [];
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === '(') open.push(at);
+    else if (text[at] === ')' && open.length > 0) closed.set(open.pop()!, at);
   }
-  return '';
+  return closed;
+}
+
+/** SQL without comments, and with single spaces only. No pattern has to try a long run of them twice. */
+function plain(sql: string): string {
+  const text = sql.replace(/--.*$/gm, '');
+  let kept = '';
+  let from = 0;
+  for (let open = text.indexOf('/*'); open >= 0; open = text.indexOf('/*', from)) {
+    const end = text.indexOf('*/', open + 2);
+    if (end < 0) break;
+    kept += text.slice(from, open);
+    from = end + 2;
+  }
+  return (kept + text.slice(from)).replace(/\s+/g, ' ');
 }
 
 /** SQL that is written in the code, such as the CREATE TABLE at the start of a small app. */
@@ -136,12 +160,8 @@ export function findTables(files: readonly SourceFile[]): { tables: Table[]; sta
   const state = (table: string, column: string, values: string[]) => {
     if (values.length > 0) states.set(`${table}.${column}`, { table, column, values: [...new Set(values)] });
   };
-  /** status IN ('a', 'b'), or as PostgreSQL writes it back: status = ANY (ARRAY['a', 'b']) */
   const checks = (table: string, text: string) => {
-    for (const [, column = '', list = ''] of text.matchAll(
-      /CHECK\s*\(\s*\(*["`]?(\w+)["`]?\)?(?:::\w+)?\s*(?:IN\s*\(|=\s*ANY\s*\(+\s*ARRAY\s*\[)([^)\]]*)[)\]]/gi,
-    ))
-      state(table, column, quoted(list));
+    for (const [, column = '', list = ''] of text.matchAll(CHECK)) state(table, column, quoted(list));
   };
   const column = (table: string, text: string) => {
     const [, name = '', type = ''] = /^["`[]?(\w+)["`\]]?\s+["`]?(\w+)/.exec(text) ?? [];
@@ -153,23 +173,27 @@ export function findTables(files: readonly SourceFile[]): { tables: Table[]; sta
 
   const sql = files.filter(({ path }) => path.endsWith('.sql')).sort((a, b) => (a.path < b.path ? -1 : 1));
   for (const { text } of sql) {
-    const script = text.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const script = plain(text);
+    const closed = brackets(script);
     const words = new RegExp(
       [
         `CREATE\\s+(?:(?:UNLOGGED|TEMP|TEMPORARY)\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s*\\(`,
         `ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${NAME}([^;]*)`,
         `DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${NAME}`,
-        `CREATE\\s+TYPE\\s+${NAME}\\s+AS\\s+ENUM\\s*\\(([^)]*)\\)`,
+        `CREATE\\s+TYPE\\s+${NAME}\\s+AS\\s+ENUM\\s*\\(\\s*${LIST}`,
       ].join('|'),
       'gi',
     );
-    for (const match of script.matchAll(words)) {
+    for (let match = words.exec(script); match; match = words.exec(script)) {
       const [whole, created, altered, changes = '', dropped, type, values = ''] = match;
       if (created) {
         tables.set(created, new Set());
-        const inner = bracket(script, match.index + whole.length - 1);
+        const open = match.index + whole.length;
+        const inner = script.slice(open, closed.get(open - 1) ?? open);
         for (const part of parts(inner)) column(created, part);
         checks(created, inner);
+        // There is no table inside the brackets of another.
+        words.lastIndex = open + inner.length;
       } else if (altered) {
         const renamed = new RegExp(`^\\s*RENAME\\s+TO\\s+${NAME}`, 'i').exec(changes)?.[1];
         if (renamed && tables.has(altered)) {
@@ -199,20 +223,27 @@ export function findTables(files: readonly SourceFile[]): { tables: Table[]; sta
   }
 
   for (const { text } of files.filter(({ path }) => path.endsWith('.prisma'))) {
-    const schema = text.replace(/\/\/.*$/gm, '');
-    for (const [, name = '', body = ''] of schema.matchAll(/^\s*enum\s+(\w+)\s*\{([^}]*)\}/gm))
+    // Prisma wants each field on a line of its own, and the closing bracket too.
+    const blocks = { enum: new Map<string, string[]>(), model: new Map<string, string[]>() };
+    let lines: string[] | undefined;
+    for (const line of text.split('\n').map((written) => written.trim())) {
+      const [, kind, name = ''] = /^(enum|model)\s+(\w+)\s*\{/.exec(line) ?? [];
+      if (kind) blocks[kind as 'enum' | 'model'].set(name, (lines = []));
+      else if (line.startsWith('}')) lines = undefined;
+      else lines?.push(line);
+    }
+    for (const [name, values] of blocks.enum)
       enums.set(
         name,
-        body.split(/\s*\n\s*/).flatMap((line) => /^\w+/.exec(line.trim())?.[0] ?? []),
+        values.flatMap((line) => /^\w+/.exec(line)?.[0] ?? []),
       );
-    const models = [...schema.matchAll(/^\s*model\s+(\w+)\s*\{([^}]*)\}/gm)];
-    const names = new Set(models.map(([, name]) => name));
-    for (const [, name = '', body = ''] of models) {
-      tables.set(name, new Set());
-      for (const line of body.split('\n')) {
-        const [, field, type = ''] = /^\s*(\w+)\s+(\w+)/.exec(line) ?? [];
-        if (!field || names.has(type)) continue;
-        tables.get(name)!.add(field);
+    for (const [name, fields] of blocks.model) {
+      const columns = new Set<string>();
+      tables.set(name, columns);
+      for (const line of fields) {
+        const [, field, type = ''] = /^(\w+)\s+(\w+)/.exec(line) ?? [];
+        if (!field || blocks.model.has(type)) continue;
+        columns.add(field);
         typed.push({ table: name, column: field, type });
       }
     }

@@ -1,6 +1,6 @@
 import { type ParserOptions, parse } from '@babel/parser';
 import type * as t from '@babel/types';
-import type { SourceFile } from './findings.js';
+import { BACKEND_LIMITS, type SourceFile } from './findings.js';
 
 export type Node = t.Node;
 export type Fn =
@@ -129,6 +129,8 @@ export class Program {
   readonly #places = new Map<string, string | undefined>();
   readonly #resolved = new Map<Node, Value | undefined>();
   readonly #resolving = new Set<Node>();
+  /** The texts of a piece of code, one entry for each depth at which somebody asked. */
+  readonly #written = new Map<Node, (string[] | undefined)[]>();
   /** The names that are looked up in a piece of code right now. */
   readonly #asked = new Map<Node, Set<string>>();
   /** While the callers are listed, nobody can ask for them. */
@@ -210,6 +212,7 @@ export class Program {
     this.#modules.set(path, module);
     this.#callers = undefined;
     this.#resolved.clear();
+    this.#written.clear();
     return module ?? undefined;
   }
 
@@ -588,19 +591,34 @@ export class Program {
   }
 
   /**
-   * The texts that this code can be: more than one in a loop, undefined if that is only known at run time.
+   * The texts that this code can be: more than one in a loop, undefined if that is only known at run time,
+   * or longer than any address.
    */
   texts(module: Module, code: Node, depth = 0): string[] | undefined {
     if (depth > 8) return undefined;
     const node = bare(code);
+    const known = this.#written.get(node) ?? [];
+    if (!(depth in known)) {
+      known[depth] = this.#textsOf(module, node, depth);
+      this.#written.set(node, known);
+    }
+    return known[depth];
+  }
+
+  #textsOf(module: Module, node: Node, depth: number): string[] | undefined {
     const next = (part: Node, where = module) => this.texts(where, part, depth + 1);
-    const together = (parts: (string[] | undefined)[]): string[] | undefined =>
-      parts.reduce<string[] | undefined>(
-        (all, part) =>
-          all && part ? all.flatMap((start) => part.map((end) => start + end)).slice(0, 200) : undefined,
-        [''],
-      );
-    if (node.type === 'StringLiteral') return [node.value];
+    // Short pieces can add up to more than the memory holds, so this stops as soon as it is too much.
+    const fits = (text: string) => text.length <= BACKEND_LIMITS.pathLength;
+    const together = (parts: (string[] | undefined)[]): string[] | undefined => {
+      let all: string[] = [''];
+      for (const part of parts) {
+        if (!part || all.length * part.length > 1_000) return undefined;
+        all = all.flatMap((start) => part.map((end) => start + end));
+        if (!all.every(fits)) return undefined;
+      }
+      return all;
+    };
+    if (node.type === 'StringLiteral') return fits(node.value) ? [node.value] : undefined;
     if (node.type === 'TemplateLiteral')
       return together(
         node.quasis.flatMap(({ value }, index) => {
