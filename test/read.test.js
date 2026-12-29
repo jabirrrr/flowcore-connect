@@ -333,8 +333,9 @@ app.get(s2, x); app.get(s7, x); app.get(s40, x);`,
       const { routes } = read(`app.get('/ok', x);`, code);
       const took = performance.now() - before;
       assert.ok(routes.some((route) => route.path === '/ok'));
-      // Before this was fixed, each of them took from ten seconds to forever.
-      assert.ok(took < 2_000, `took ${Math.round(took)} ms`);
+      // Before this was fixed, each of them took from ten seconds to forever. The slowest one needs up to
+      // 1.7 seconds here, and 2.4 on a busy computer of GitHub Actions.
+      assert.ok(took < 5_000, `took ${Math.round(took)} ms`);
     });
 });
 
