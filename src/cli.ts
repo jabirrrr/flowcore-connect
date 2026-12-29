@@ -206,10 +206,18 @@ async function askForKey(): Promise<string> {
     for await (const line of createInterface({ input: process.stdin })) return line.trim();
     return '';
   }
-  process.stdout.write('The key of your app (it stays hidden): ');
+  const asks = 'The key of your app (it stays hidden): ';
+  process.stdout.write(asks);
   const output = new Writable({ write: (_chunk, _encoding, done) => done() });
   const prompt = createPrompt({ input: process.stdin, output, terminal: true });
+  // A terminal that can paste with Ctrl V never hands it on. The older one of Windows does, and pastes nothing.
+  const noPaste = (_text: unknown, pressed?: { name?: string; ctrl?: boolean }) => {
+    if (pressed?.ctrl && pressed.name === 'v')
+      process.stdout.write(`\nCtrl V doesn't work here. Click the right mouse button to paste.\n${asks}`);
+  };
+  process.stdin.on('keypress', noPaste);
   const key = await prompt.question('');
+  process.stdin.off('keypress', noPaste);
   prompt.close();
   say();
   return key.trim();
