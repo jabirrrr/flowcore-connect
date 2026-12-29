@@ -1,0 +1,56 @@
+{
+  "about": "Messages between flowcore-connect and FlowCore, protocol 1. The same file is in both repositories, and each tests against it. Change both together.",
+  "register": {
+    "protocol": 1,
+    "sdk": { "name": "flowcore-connect", "version": "0.1.0" },
+    "environment": "development",
+    "manifest": {
+      "name": "salon-desk",
+      "node": "26.15.1",
+      "framework": { "name": "express", "version": "4.22.3" },
+      "routes": [
+        { "method": "GET", "path": "/api/appointments" },
+        { "method": "POST", "path": "/api/appointments/:id/complete" },
+        { "method": "ALL", "path": "/hooks/[hidden]" }
+      ],
+      "unreadableRoutes": 1
+    }
+  },
+  "answer": {
+    "data": {
+      "application": {
+        "id": "6f1c2a52-7a3e-4b0a-9d5e-2f6f4c1b7a10",
+        "name": "Salon Desk",
+        "environment": "development"
+      },
+      "manifest": { "version": 1, "changed": true }
+    }
+  },
+  "secrets": {
+    "about": "Parts of an address. Joined in the test, so that no scanner takes this file for a leak.",
+    "hidden": [
+      ["sk_", "live_", "x7Qm2LpV9dKs"],
+      ["rzp_", "test_", "a1B2c3D4e5F6g7"],
+      ["wh", "sec_", "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"],
+      ["gh", "p_", "a8Kd02mVx9QwErTy7Uio"],
+      ["ey", "JhbGciOiJIUzI1NiJ9"],
+      ["fcapp", "_", "k3Vb9XwQ2mLr7TzP5sNd"],
+      ["9f86d081884c7d", "659a2feaa0c55ad015"],
+      ["6f1c2a52-7a3e-", "4b0a-9d5e-2f6f4c1b7a10"],
+      ["q7Wn3ZkP", "x9Lm2VbR"],
+      ["aB3dE6gH", "9jK2mN5pQ8s"]
+    ],
+    "kept": [
+      ["appointments"],
+      [":appointmentId"],
+      [":id([0-9]{1,6})"],
+      ["appointments-by-day-and-stylist"],
+      ["createPaymentLinkForCustomer"],
+      ["reportV2Export2024"],
+      ["monthly-report-2026-12-29"],
+      ["v1.2.3"],
+      ["internationalization"],
+      ["oauth2-callback-google"]
+    ]
+  }
+}

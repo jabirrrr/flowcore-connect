@@ -1,0 +1,55 @@
+{
+  "name": "flowcore-connect",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Connects your Node.js app to FlowCore, so that FlowCore knows what it can do",
+  "keywords": [
+    "flowcore",
+    "workflow",
+    "automation",
+    "express"
+  ],
+  "license": "MIT",
+  "author": "jabirrrr",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jabirrrr/flowcore-connect.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "bin": {
+    "flowcore-connect": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./auto": {
+      "types": "./dist/auto.d.ts",
+      "default": "./dist/auto.js"
+    }
+  },
+  "files": [
+    "dist",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "check": "prettier --check . --log-level warn && npm run build && npm run test:only",
+    "test": "npm run build && npm run test:only",
+    "test:only": "node --test \"test/*.test.js\"",
+    "format": "prettier --write . --log-level warn",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "express4": "npm:express@^4.22.3",
+    "express5": "npm:express@^5.3.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3"
+  }
+}

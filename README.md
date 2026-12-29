@@ -1,0 +1,91 @@
+# flowcore-connect
+
+Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). FlowCore then knows which routes your app has, and shows them. You don't have to describe your app by hand.
+
+**State:** version 0.1, not on npm yet. It reads Express 4 and 5. FlowCore can't start workflows from your app or call it yet; that comes next.
+
+## Set it up
+
+1. In FlowCore, open **Applications** and add your app. Copy the key.
+2. In the folder of your app, run:
+
+   ```sh
+   npx flowcore-connect init --url https://your-flowcore.example
+   ```
+
+   It asks for the key, shows what it will change, and writes it after your yes:
+
+   - `.env` gets the address and the key. If Git doesn't ignore that file yet, `.gitignore` gets a line.
+   - The start file of your app gets one line at the top: `import 'flowcore-connect/auto';`
+
+3. Start your app as always.
+
+You need Node.js 20.19 or newer. The package has no dependencies.
+
+## By hand
+
+Instead of the line, you can call it yourself, after the last route was added. Do this where the app never calls `listen`, for example on Vercel.
+
+```js
+import express from 'express';
+import { FlowCore } from 'flowcore-connect';
+
+const app = express();
+// … your routes …
+
+const flowcore = new FlowCore({ apiKey: process.env.FLOWCORE_API_KEY, environment: 'production' });
+await flowcore.connect(app);
+```
+
+| Setting       | In the environment or `.env` | Meaning                                                                                                        |
+| ------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `apiKey`      | `FLOWCORE_API_KEY`           | The key of this app                                                                                            |
+| `url`         | `FLOWCORE_URL`               | Where FlowCore runs. It has to be `https`, except on your own computer                                         |
+| `environment` | `FLOWCORE_ENVIRONMENT`       | `production`, `staging` or `development`. Optional: when it is given, a key for another environment is refused |
+| `log`         |                              | A function for the few lines it writes, or `false`                                                             |
+
+From your `.env` file, it reads only these three names.
+
+## What is sent
+
+See it first. This sends nothing:
+
+```sh
+FLOWCORE_PREVIEW=1 node server.js
+```
+
+or `flowcore.preview(app)`. It is this, and nothing else:
+
+- the name in your `package.json`
+- the versions of Node.js, Express and this package
+- the method and address of each route, such as `GET /clients/:id`
+- how many routes it couldn't write down
+
+It never sends values, settings, code, or anything from requests or your database. Some apps have secret addresses such as `/hooks/<random>`. A part that looks like a secret is sent as `[hidden]`.
+
+## When something goes wrong
+
+Your app isn't affected. `connect` never throws, and it takes 5 seconds at most.
+
+- **FlowCore can't be reached, or is busy:** it tries again after 10 seconds, 1 minute, 10 minutes, and then every hour. This doesn't keep your process alive.
+- **FlowCore refuses the message,** for example because the key was replaced: it says why, once, and stops.
+
+## What it can't see
+
+- Routes that are added later than the server starts to listen, or after `connect` was called.
+- Routes whose address is a regular expression, or a router that is mounted at one. They are counted.
+- An Express app that is mounted inside another one. Express doesn't give it out. It is counted as one.
+- With Express 5, routers need the package `router` 2.3 or newer. Express 5.3 has it.
+
+`flowcore-connect/auto` uses a channel that Node.js marks as experimental. The tests run on Node.js 20, 22, 24 and 26. If it is ever missing, call `connect` by hand.
+
+## Work on it
+
+```sh
+npm install
+npm run check
+```
+
+`test/connect.samples.json` holds the messages that both sides know. The same file is in the repository of FlowCore. Change both together.
+
+MIT licence.
