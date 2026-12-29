@@ -1,8 +1,9 @@
 import { checkAddress, projectFolder, readSettings } from './project.js';
-import { KEY_PATTERN } from './protocol.js';
+import { HIDDEN, KEY_PATTERN } from './protocol.js';
 
 /** FlowCore's answers are far shorter. */
 const ANSWER_BYTES = 64 * 1024;
+const MESSAGE_LENGTH = 500;
 const SECOND = 1_000;
 /** These can pass. Every other refusal needs a person, so repeating the same call would be useless. */
 const PASSES = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -60,7 +61,8 @@ export async function post(
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    text = await startOf(response);
+    // Some servers repeat what they got when something goes wrong. The key would end up in a log.
+    text = (await startOf(response)).replaceAll(key, HIDDEN);
   } catch (error) {
     throw new Failure(reasonOf(error, timeoutMs), true);
   }
@@ -109,5 +111,6 @@ function refusal(status: number, answer: Body | undefined): string {
   if (status === 401)
     return "FlowCore doesn't know this key. It may have been replaced or removed. To give your app a new one: npx flowcore-connect init --new-key";
   const [first] = Array.isArray(details) ? details : [];
-  return first ? `${message} (${String(first.path)}: ${String(first.message)})` : message;
+  const whole = first ? `${message} (${String(first.path)}: ${String(first.message)})` : message;
+  return whole.length > MESSAGE_LENGTH ? `${whole.slice(0, MESSAGE_LENGTH)}…` : whole;
 }

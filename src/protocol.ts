@@ -64,21 +64,30 @@ const KNOWN_SECRETS = [
 const kindOf = (character: string) =>
   character >= '0' && character <= '9' ? 'digit' : character === character.toLowerCase() ? 'small' : 'large';
 
+const LONG_RUN = /[0-9A-Za-z]{16,}/g;
+
+/** Only with a digit: a name of short words, such as getOrderByIdOrSku, changes its letters as often. */
+function takesTurns(run: string): boolean {
+  let turns = 0;
+  for (let i = 1; i < run.length; i++) if (kindOf(run[i]!) !== kindOf(run[i - 1]!)) turns++;
+  return /\d/.test(run) && turns / (run.length - 1) >= 0.4;
+}
+
 /**
  * Whether a text looks like a key, a token or a random id. Words don't: neither appointments-by-day nor
  * createPaymentLink2. In random text, small letters, large letters and digits take turns all the time.
  */
 export function looksSecret(text: string): boolean {
+  // An address can have hundreds of parts this short, and no secret has.
+  if (text.length < 5) return false;
   if (KNOWN_SECRETS.some((pattern) => pattern.test(text))) return true;
+  // Hexadecimal, also in groups as in a UUID.
+  const hex = [/[0-9a-f]{16,}/gi, /(?:[0-9a-f][-_]?){24,}/gi].flatMap((runs) => text.match(runs) ?? []);
+  if (hex.some((run) => /\d/.test(run) && /[a-f]/i.test(run))) return true;
   // First without joining anything, because words around a random part water it down.
-  if (text.match(/[0-9a-f]{16,}/gi)?.some((run) => /\d/.test(run) && /[a-f]/i.test(run))) return true;
-  if (text.match(/[0-9A-Za-z]{16,}/g)?.some((run) => /\d\D+\d+\D+\d/.test(run))) return true;
-  return (text.replace(/[-_.~]/g, '').match(/[0-9A-Za-z]{16,}/g) ?? []).some((run) => {
-    if (/^[0-9a-f]{24,}$/i.test(run) && /\d/.test(run)) return true;
-    let turns = 0;
-    for (let i = 1; i < run.length; i++) if (kindOf(run[i]!) !== kindOf(run[i - 1]!)) turns++;
-    return turns / (run.length - 1) >= 0.4;
-  });
+  const runs = text.match(LONG_RUN) ?? [];
+  if (runs.some((run) => /\d\D+\d+\D+\d/.test(run) || takesTurns(run))) return true;
+  return (text.replace(/[-_.~]/g, '').match(LONG_RUN) ?? []).some(takesTurns);
 }
 
 /** An address without the parts that look like a secret. */

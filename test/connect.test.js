@@ -117,6 +117,24 @@ test('what a server says stays one line without colours, in the log and in the r
   }
 });
 
+test('never repeats the key in the log, also when a server does', async (context) => {
+  const lines = [];
+  const server = await flowcore(context, (response) => {
+    response.statusCode = 400;
+    const { authorization } = server.requests[0].headers;
+    response.end(JSON.stringify({ error: { message: `Bad header ${authorization} ${'x'.repeat(60_000)}` } }));
+  });
+  const result = await new FlowCore({
+    apiKey: KEY,
+    url: server.url,
+    log: (line) => lines.push(line),
+  }).connect(express());
+  const all = JSON.stringify([result, lines]);
+  assert.match(all, /Bad header Bearer \[hidden\]/);
+  assert.ok(!all.includes(KEY));
+  assert.ok(all.length < 2_000);
+});
+
 test('stops reading an answer that is far too long', async (context) => {
   let sent = 0;
   let closed = false;

@@ -41,6 +41,8 @@
       ["aB3dE6gH", "9jK2mN5pQ8s"],
       ["razorpay-webhook-", "7736fa6368a13072", "22fc245a1c2b0bad"],
       ["webhook_", "e5fc62c49f457094", "d7d576685fc17bf7"],
+      ["razorpay-webhook-", "d3b1c9e2-5f4a-", "4c7e-8a6b-0f2d9c1e7b35"],
+      ["invite-to-the-shop-", "aB3dE6gH9jK2", "mN5pQ8sT1uV4"],
       ["5ob1qhpivplc", "m19ufvse637a"],
       ["01XQHKDQRX0QT", "CTVSK72WSWC5G"],
       ["130bf248", "0b8593aa"],
@@ -70,6 +72,10 @@
       ["h264-to-h265-1080p-60fps"],
       ["md5-sha1-sha256"],
       ["decade-facade-acceded"],
+      ["getCustomerByPhoneOrEmail"],
+      ["getOrderByIdOrSku"],
+      ["markBillAsPaidByUpi"],
+      ["addTaxToBillAndPay"],
       ["react@18.2.0"],
       [":name@:version.json"]
     ]

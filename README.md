@@ -32,7 +32,7 @@ You need Node.js 20.19 or newer. The package has one dependency, `@babel/parser`
 
 ## By hand
 
-Instead of the line, you can call it yourself, after the last route was added. Do this where the app never calls `listen`, for example on Vercel, and when one process has several Express apps: the line connects only the first one that listens, and says so. Each of the others needs a key of its own.
+Instead of the line, you can call it yourself, after the last route was added. Do this where the app never calls `listen`, for example on Vercel, and when one process has several Express apps: the line connects only the first one that listens, and says so. Each app needs a key of its own, also when two of them share one folder and one `.env` file. With the same key, each would overwrite what the other said.
 
 ```js
 import express from 'express';

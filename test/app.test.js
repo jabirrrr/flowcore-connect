@@ -245,6 +245,35 @@ describe('the setup command', { concurrency: 4 }, () => {
     }
   });
 
+  test('says that .env can be in the repository when Git can’t answer', async (context) => {
+    const nothing = mkdtempSync(join(tmpdir(), 'flowcore-path-'));
+    context.after(() => rmSync(nothing, { recursive: true, force: true }));
+    for (const [git, env, says] of [
+      [true, { PATH: nothing }, true],
+      [true, {}, false],
+      [false, {}, false],
+    ]) {
+      const { output } = await shop(context, { git }).init(ARGS, undefined, env);
+      assert.equal(output.includes('Git gave no answer'), says, output);
+    }
+  });
+
+  test(
+    'on Windows, others don’t get to read .env',
+    { skip: process.platform !== 'win32' },
+    async (context) => {
+      const it = shop(context, { files: { '.env': 'A=1\n' } });
+      const file = join(it.folder, '.env');
+      const rights = () =>
+        spawnSync('icacls', [file], { encoding: 'utf8' }).stdout.replace(/Successfully.*/, '');
+      spawnSync('icacls', [file, '/inheritance:r', '/grant:r', `${process.env.USERNAME}:F`]);
+      const before = rights();
+      assert.equal((await it.init(ARGS)).status, 0);
+      assert.match(it.read('.env'), /FLOWCORE_API_KEY/);
+      assert.equal(rights(), before);
+    },
+  );
+
   test('writes nothing when a file isn’t UTF-8, because that would damage it', async (context) => {
     const latin = Buffer.from('A=caf\u00e9\n', 'latin1');
     const wide = Buffer.from('A=1\n', 'utf16le');
@@ -385,7 +414,7 @@ describe('the setup command', { concurrency: 4 }, () => {
       assert.deepEqual([mode('shared/.env'), mode('server.js'), mode('.gitignore')], ['640', '755', '600']);
     }
     assert.deepEqual(readdirSync(join(it.folder, 'shared')), ['.env']);
-    assert.ok(!readdirSync(it.folder).some((name) => name.endsWith('.tmp')));
+    assert.ok(!readdirSync(it.folder).some((name) => name.startsWith('.flowcore-')));
   });
 
   test('writes a new .env that only its owner can read', async (context) => {

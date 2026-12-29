@@ -11,6 +11,7 @@ import {
   constants,
   existsSync,
   lstatSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -18,7 +19,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { createInterface as createPrompt } from 'node:readline/promises';
 import { Writable } from 'node:stream';
@@ -73,18 +74,23 @@ function textOf(file: string): string {
 
 /** In one step, so that whatever happens, the file is the old one or the new one and never half of it. */
 function save(file: string, content: string): void {
-  const there = lstatSync(file, { throwIfNoEntry: false }) !== undefined;
-  const target = there ? realpathSync(file) : file; // What a link points to. The link stays.
-  if (there) accessSync(target, constants.W_OK);
-  const mode = there ? statSync(target).mode & 0o7777 : 0o600;
-  const draft = `${target}.${process.pid}.tmp`;
+  if (!lstatSync(file, { throwIfNoEntry: false })) {
+    return writeFileSync(file, content, { mode: 0o600, flag: 'wx' });
+  }
+  const target = realpathSync(file); // What a link points to. The link stays.
+  accessSync(target, constants.W_OK);
+  // On Windows, a new file would get the rights of its folder, and others could read the key.
+  if (process.platform === 'win32') return writeFileSync(target, content);
+  // Git sees nothing in this folder, not even if this program is ended before it can remove it.
+  const drafts = mkdtempSync(join(dirname(target), '.flowcore-'));
   try {
-    writeFileSync(draft, content, { mode: 0o600, flag: 'wx' });
-    chmodSync(draft, mode);
+    writeFileSync(join(drafts, '.gitignore'), '*\n');
+    const draft = join(drafts, 'draft');
+    writeFileSync(draft, content, { mode: 0o600 });
+    chmodSync(draft, statSync(target).mode & 0o7777);
     renameSync(draft, target);
-  } catch (error) {
-    rmSync(draft, { force: true });
-    throw error;
+  } finally {
+    rmSync(drafts, { recursive: true, force: true });
   }
 }
 const say = (line = '') => console.log(line);
@@ -165,17 +171,18 @@ Write the lines yourself: ${Object.keys(settings).join(', ')}`);
   return text;
 }
 
+/** What Git answers: its exit code, or null if it isn't installed. */
 const git = (folder: string, ...args: string[]) =>
-  spawnSync('git', args, { cwd: folder, stdio: 'ignore' }).status === 0;
+  spawnSync('git', args, { cwd: folder, stdio: 'ignore' }).status;
 
 /** A key in a file that Git keeps would be public sooner or later. */
 function ignoreEnv(folder: string): Change[] {
-  if (git(folder, 'ls-files', '--error-unmatch', '.env')) {
+  if (git(folder, 'ls-files', '--error-unmatch', '.env') === 0) {
     throw new Stop(
       'Git keeps your .env file, so a key in it would be shared. Run "git rm --cached .env" first',
     );
   }
-  if (git(folder, 'check-ignore', '-q', '.env')) return [];
+  if (git(folder, 'check-ignore', '-q', '.env') === 0) return [];
   // No answer isn't a no: Git may be missing here, or the folder becomes a repository later.
   const content = textOf(join(folder, '.gitignore'));
   const lines = content.split(/\r?\n/).map((line) => line.trimEnd());
@@ -183,6 +190,15 @@ function ignoreEnv(folder: string): Change[] {
   if (own >= 0 && !lines.slice(own).some((line) => line.startsWith('!'))) return [];
   const start = content && !content.endsWith('\n') ? `${content}\n` : content;
   return [{ file: '.gitignore', what: 'keeps .env out of Git', content: `${start}.env\n` }];
+}
+
+/** Whether there is a repository here that Git says nothing about, for example because it isn't installed. */
+function isGitSilent(folder: string): boolean {
+  if (git(folder, 'rev-parse') === 0) return false;
+  for (let place = folder; ; place = dirname(place)) {
+    if (existsSync(join(place, '.git'))) return true;
+    if (dirname(place) === place) return false;
+  }
 }
 
 async function askForKey(): Promise<string> {
@@ -328,6 +344,9 @@ async function init(options: Options) {
   else {
     say('\nThis changes:');
     for (const { file, what } of changes) say(`  ${relative('', join(folder, file)) || file}  ${what}`);
+    if (isGitSilent(folder)) {
+      say("\nGit gave no answer here. Check yourself that .env isn't in your repository already.");
+    }
     if (!options.yes) {
       if (!process.stdin.isTTY) throw new Stop('Nothing was changed. Add --yes to write without a question');
       say(
