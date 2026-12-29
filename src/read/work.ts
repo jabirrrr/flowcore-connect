@@ -33,8 +33,10 @@ const SERVICES: Record<string, string> = {
   '@octokit/rest': 'api.github.com',
   cloudinary: 'api.cloudinary.com',
 };
-/** The server in an address, without a name and password in front of it. */
-const ADDRESS = /https?:\/\/(?:[^\s/@]*@)?([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,20})(?![^\s/]*@)/gi;
+/** An address up to its path: a name and password can stand in it, and the server comes last. */
+const ADDRESS = /https?:\/\/([^\s/?#'"`\\]*)/gi;
+/** What follows a colon is a port, or else a password, and then this is no server. */
+const SERVER = /^[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,20}(?!\.?(?:[\w-]|:(?!\d{1,5}$)))/i;
 const CALLS_OUT =
   /^(axios|got|node-fetch|undici|ky|superagent|needle|request|request-promise|https?|node:https?)$/;
 /** ORDER_NOT_FOUND or order_not_found: a name for an error, not a sentence. */
@@ -44,6 +46,12 @@ const ERROR_CLASS = /(Error|Exception|Problem|Fault)$/;
 /** What holds a sentence for people. A header or a setting next to it can hold anything. */
 const SENTENCE_KEY = /^(message|msg|error|errors|description|title|text|details?|reason|hint|userMessage)$/;
 const ERROR_KEY = /^(code|error|errorCode|error_code|type|reason|name)$/;
+/** DB_PASSWORD, but not WRONG_PASSWORD: a setting among the errors, and its text can be a password. */
+const SECRET =
+  /(^|_)(PASS(WORD|WD|PHRASE|CODE)?|PWD|PHRASE|SECRET|TOKEN|KEY|PIN|SALT)S?(_(\d+|PROD\w*|DEV\w*|STAGING|TEST|LIVE|LOCAL|OLD|NEW))*$/i;
+const COMPLAINT =
+  /(^|_)(INVALID|WRONG|INCORRECT|BAD|WEAK|MALFORMED|MISSING|EMPTY|NO|NOT|WITHOUT|UNKNOWN|EXPIRED|REVOKED|DUPLICATE|SAME|USED|REUSED|UNSUPPORTED|UNAUTHORIZED|FORBIDDEN|DENIED|REJECTED|REQUIRES?|NEEDS?)_/i;
+const isSetting = (name: string) => SECRET.test(name) && !COMPLAINT.test(name);
 const HTTP_STATUS = (value: unknown): value is number =>
   typeof value === 'number' && value >= 400 && value <= 599;
 const GUARD =
@@ -401,9 +409,12 @@ export class Work {
     const found: string[] = [];
     for (const node of inside(code, (inner) => !isFn(inner))) {
       if (node.type === 'StringLiteral' || node.type === 'TemplateElement') {
-        const text = node.type === 'StringLiteral' ? node.value : node.value.raw;
-        for (const [, host = ''] of text.matchAll(ADDRESS))
-          if (!/^[\d.]+$/.test(host)) found.push(host.toLowerCase());
+        // The $ stands for the value that follows here.
+        const text = node.type === 'StringLiteral' ? node.value : node.value.raw + (node.tail ? '' : '$');
+        for (const [, address = ''] of text.matchAll(ADDRESS)) {
+          const host = SERVER.exec(address.slice(address.lastIndexOf('@') + 1))?.[0];
+          if (host && !/^[\d.]+$/.test(host)) found.push(host.toLowerCase());
+        }
       } else if (isMember(node) || (node.type === 'Identifier' && !this.#isName(node))) {
         const binding = program.binding(module, node);
         if (binding?.kind === 'param') {
@@ -591,7 +602,7 @@ export class Work {
       }
     }
     return [...this.#errors.values()].map((error) =>
-      this.#varied.has(error.name) ? { ...error, message: null } : error,
+      this.#varied.has(error.name) || isSetting(error.name) ? { ...error, message: null } : error,
     );
   }
 

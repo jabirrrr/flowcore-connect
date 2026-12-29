@@ -15,10 +15,11 @@ Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). I
 
    It asks for the key, shows what it will change, and writes it after your yes:
 
+   - `package.json` and its lock file get this package, if it isn't installed yet.
    - `.env` gets the address and the key. `.gitignore` gets a line, unless Git already ignores that file.
    - The start file of your app gets one line at the top: `import 'flowcore-connect/auto';`
 
-   Then it reads your code and sends what it found. The code itself never leaves your computer.
+   Then it reads your code and sends [what it found](#what-is-sent). The code itself never leaves your computer.
 
 3. Start your app as always.
 
@@ -73,7 +74,9 @@ It is this, and nothing else:
 - errors with their name, status and message, such as `OUT_OF_STOCK`, 409, "Not enough stock"
 - what the clock starts, from `vercel.json` and `node-cron`
 
-It never opens `.env` or any other file that begins with a dot. It also leaves out tests, builds, packages and the browser part of your app. It reads your code as text and runs none of it.
+To find this, it opens no file that begins with a dot, such as `.env`. It also leaves out tests, builds, packages and the browser part of your app. It reads your code as text and runs none of it.
+
+The command does use your `.env`, but only for its own three settings: `init` writes them there, and both commands read them. Nothing else in it is used or sent.
 
 ### By your app, when it starts
 
@@ -83,14 +86,28 @@ This also sends nothing:
 FLOWCORE_PREVIEW=1 node server.js
 ```
 
-or `flowcore.preview(app)`. It is this, and nothing else:
+On Windows, in the Command Prompt and in PowerShell:
+
+```bat
+cmd /c "set FLOWCORE_PREVIEW=1&& node server.js"
+```
+
+Or call `flowcore.preview(app)`. It is this, and nothing else:
 
 - the name in your `package.json`
 - the versions of Node.js, Express and this package
 - the method and address of each route, such as `GET /clients/:id`
 - how many routes aren't in that list
 
-Neither of the two sends values, settings, code, or anything from requests or your database. Some apps have secret addresses such as `/hooks/<random>`. A part that looks like a secret, or like an email address, is sent as `[hidden]`.
+Neither of the two sends settings, code, or anything from requests or your database.
+
+What looks like a secret or an email address stays with you:
+
+- **In an address or the path of a file,** that part is sent as `[hidden]`. Some apps have secret addresses such as `/hooks/<random>`.
+- **A name,** such as that of a field or a table, is left out.
+- **The message of an error** is sent as not known. So is the message of one that is named like a setting, such as `DB_PASSWORD`.
+
+This goes by the look, so it can miss one. Check the preview if your app has any.
 
 ## When something goes wrong
 

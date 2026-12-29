@@ -97,7 +97,7 @@ function shop(context, { version = 'express4', type = 'module', source = ESM, gi
     const [status] = await once(app.child, 'close');
     return { status, output: app.output };
   };
-  return { folder, read, init, start, tell };
+  return { folder, run, read, init, start, tell };
 }
 
 describe('the setup command', { concurrency: 4 }, () => {
@@ -111,6 +111,11 @@ describe('the setup command', { concurrency: 4 }, () => {
         const it = shop(context, { version, type, source });
         const { status, output } = await it.init(['--url', server.url, '--yes']);
         assert.equal(status, 0, output);
+        // The package is there already, so nothing is said about it.
+        assert.match(
+          output,
+          /This changes:\n {2}\.gitignore {2}.+\n {2}\.env {2}.+\n {2}server\.js {2}.+\n\nRead 1 file/,
+        );
         assert.equal(it.read('.env'), `FLOWCORE_URL=${server.url}\nFLOWCORE_API_KEY=${KEY}\n`);
         assert.equal(it.read('.gitignore'), '.env\n');
         const lines = it.read('server.js').split('\n');
@@ -366,6 +371,34 @@ describe('the setup command', { concurrency: 4 }, () => {
     assert.doesNotMatch(output, /hunter/);
   });
 
+  test('shows nothing of a key that is pasted again at the next question', async (context) => {
+    // Makes the pipes look like a terminal. What the command would show there, it writes.
+    const terminal = 'process.stdin.isTTY=process.stdout.isTTY=true;process.stdin.setRawMode=()=>{}';
+    const env = { NODE_OPTIONS: `--import=data:text/javascript,${terminal}` };
+    for (const [answer, shown, written] of [
+      [KEY, '', false],
+      ['n', 'n', false],
+      ['yes', 'y', true],
+    ]) {
+      const it = shop(context);
+      const app = it.run([CLI, 'init', '--url', 'http://127.0.0.1:9'], env);
+      const says = (text) =>
+        waitUntil(
+          () => app.output.includes(text),
+          () => `"${text}": ${app.output}`,
+        );
+      await says('stays hidden): ');
+      app.child.stdin.write(`${KEY}\r`);
+      await says('Write it? (y/n) ');
+      app.child.stdin.write(`${answer}\r`);
+      const [status] = await once(app.child, 'close');
+      assert.equal(status, written ? 0 : 1, app.output);
+      assert.ok(!app.output.includes(KEY.slice(0, 12)), 'the key was printed');
+      assert.equal(/Write it\? \(y\/n\) (.*)/.exec(app.output)[1], shown);
+      assert.equal(existsSync(join(it.folder, '.env')), written);
+    }
+  });
+
   test('keeps what somebody writes while the package is installed', async (context) => {
     // Stands in for npm, and nothing else is on the path, so nothing is fetched.
     const tools = mkdtempSync(join(tmpdir(), 'flowcore-npm-'));
@@ -387,12 +420,21 @@ describe('the setup command', { concurrency: 4 }, () => {
     });
     const { status, output } = await it.init(ARGS, undefined, { PATH: tools });
     assert.equal(status, 0, output);
+    assert.match(
+      output,
+      /This changes:\n {2}package\.json and its lock file {2}get the package flowcore-connect\n {2}\.gitignore {2}/,
+    );
     assert.match(output, /the stand-in ran/);
     assert.match(
       it.read('.env'),
       new RegExp(`^A=1\\nADDED=1\\r?\\n${URL_LINE}\\nFLOWCORE_API_KEY=${KEY}\\n$`),
     );
     assert.match(it.read('server.js'), /flowcore-connect\/auto[^]*\/\/ Added\./);
+
+    // All that is missing now is the package itself.
+    const again = await it.init(ARGS, '', { PATH: tools });
+    assert.match(again.output, /This changes:\n {2}package\.json and its lock file {2}get the package/);
+    assert.match(again.output, /the stand-in ran/);
   });
 
   test('follows a link, keeps who may read a file, and leaves nothing behind', async (context) => {

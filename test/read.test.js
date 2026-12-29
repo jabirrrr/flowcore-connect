@@ -167,6 +167,52 @@ app.get('/b', (q, r) => r.status(404).json({ code: 'NOT_THERE', error: 'It is go
   );
 });
 
+test('names a server only when nothing of a name and password can be in it', () => {
+  const servers = (address) => read(`app.get('/a', (q, r) => fetch(${address}));`).services;
+  for (const [address, expected] of [
+    ["'https://svc.deploy:Pa55@phrase@api.example.com/v1'", ['api.example.com']],
+    ["'https://api.example.com?mail=me@other.example'", ['api.example.com']],
+    ["'https://API.example.com:8443'", ['api.example.com']],
+    ["'See https://api.example.com.'", ['api.example.com']],
+    ['`https://api.example.com${path}`', ['api.example.com']],
+    ['`https://svc.deploy:${password}@api.example.com`', []],
+    ['`https://svc.deploy:Pa55${password}@api.example.com`', []],
+    ['`https://svc.deploy:12${password}@api.example.com`', []],
+    ["'https://svc.deploy:' + password + '@api.example.com'", []],
+    ["'https://svc.deploy:pa/ss@api.example.com'", []],
+    // A real server, but nothing tells it from the name above.
+    ['`https://api.example.com:${port}/v1`', []],
+  ])
+    assert.deepEqual(servers(address), expected, address);
+});
+
+test('doesn’t take a password that stands among the errors for a message', () => {
+  const real = [
+    'AUTH_FAILED',
+    'INVALID_TOKEN',
+    'TOKEN_EXPIRED',
+    'WRONG_PASSWORD',
+    'AUTH_WRONG_PIN',
+    'NO_API_KEY',
+    'API_KEY_MISSING',
+    'PASSWORD_TOO_SHORT',
+    'PASSWORD_NEW_REQUIRED',
+    'same_password',
+  ];
+  const settings = ['DB_PASSWORD', 'SMTP_PASS', 'SECRET', 'API_KEY_2', 'JWT_SECRET_PROD', 'refresh_token'];
+  const { errors } = read(
+    `const ERRORS = { ${[...real, ...settings].map((name) => `${name}: 'three plain words'`).join(', ')} };
+app.get('/a', (q, r) => { ${real.map((name) => `if (q.x) throw new Error(ERRORS.${name}, '${name}');`).join(' ')} });`,
+  );
+  assert.deepEqual(
+    Object.fromEntries(errors.map(({ name, message }) => [name, message])),
+    Object.fromEntries([
+      ...real.map((name) => [name, 'three plain words']),
+      ...settings.map((name) => [name, null]),
+    ]),
+  );
+});
+
 test('never cuts an emoji in half', () => {
   const { errors } = read(
     `app.get('/a', (q, r) => r.status(400).json({ error: 'TOO_LONG', message: 'a ${'🙂'.repeat(200)}' }));
@@ -258,6 +304,17 @@ describe('stays quick and small with code that was written to be slow', () => {
       `const s0 = '${'a'.repeat(200)}';\n${doubled((next, last) => `const s${next} = \`${`\${s${last}}`.repeat(50)}\`;`)}
 app.get(s2, x); app.get(s7, x); app.get(s40, x);`,
     ],
+    'a server with a name in front that never ends': [
+      'b.js',
+      `app.get('/a', (q, r) => fetch('https://${`${'a'.repeat(63)}.`.repeat(20)}com~${'x'.repeat(400_000)}@'));`,
+      20,
+    ],
+    'tables that are renamed all the time': [
+      'a.sql',
+      Array.from({ length: 11_000 }, (_, index) => `CREATE TABLE t${index}(a text check(a in('b')));`).join(
+        '',
+      ) + 'ALTER TABLE t0 RENAME TO b;ALTER TABLE b RENAME TO t0;'.repeat(25_000),
+    ],
     'routers inside routers': [
       'b.js',
       `const r0 = express.Router(); r0.get('/end', x);\n${doubled(
@@ -266,11 +323,12 @@ app.get(s2, x); app.get(s7, x); app.get(s40, x);`,
       )}\napp.use('/x', r40);`,
     ],
   };
-  for (const [name, [path, text]] of Object.entries(hostile))
+  for (const [name, [path, text, files = 1]] of Object.entries(hostile))
     test(name, () => {
-      const code = path.endsWith('.js')
-        ? { [path]: `import express from 'express';\nconst app = express();\n${text}` }
-        : { [path]: text };
+      const start = path.endsWith('.js') ? `import express from 'express';\nconst app = express();\n` : '';
+      const code = Object.fromEntries(
+        Array.from({ length: files }, (_, index) => [`${index}${path}`, start + text]),
+      );
       const before = performance.now();
       const { routes } = read(`app.get('/ok', x);`, code);
       const took = performance.now() - before;

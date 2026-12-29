@@ -154,11 +154,14 @@ export function modelMadeBy(program: Program, module: Module, code: Node): strin
 /** Tables, and columns that only take certain words, from SQL files and Prisma schemas. */
 export function findTables(files: readonly SourceFile[]): { tables: Table[]; states: States[] } {
   const tables = new Map<string, Set<string>>();
-  const states = new Map<string, States>();
+  /** The words of each column, under its table: a table with thousands of others is renamed at once. */
+  const states = new Map<string, Map<string, string[]>>();
   const enums = new Map<string, string[]>();
   const typed: { table: string; column: string; type: string }[] = [];
   const state = (table: string, column: string, values: string[]) => {
-    if (values.length > 0) states.set(`${table}.${column}`, { table, column, values: [...new Set(values)] });
+    if (values.length === 0) return;
+    const columns = states.get(table) ?? new Map<string, string[]>();
+    states.set(table, columns.set(column, [...new Set(values)]));
   };
   const checks = (table: string, text: string) => {
     for (const [, column = '', list = ''] of text.matchAll(CHECK)) state(table, column, quoted(list));
@@ -197,12 +200,11 @@ export function findTables(files: readonly SourceFile[]): { tables: Table[]; sta
       } else if (altered) {
         const renamed = new RegExp(`^\\s*RENAME\\s+TO\\s+${NAME}`, 'i').exec(changes)?.[1];
         if (renamed && tables.has(altered)) {
-          tables.set(renamed, tables.get(altered)!);
+          const [columns, allowed] = [tables.get(altered)!, states.get(altered)];
           tables.delete(altered);
-          for (const found of [...states.values()].filter(({ table }) => table === altered)) {
-            states.delete(`${altered}.${found.column}`);
-            state(renamed, found.column, found.values);
-          }
+          states.delete(altered);
+          tables.set(renamed, columns);
+          if (allowed) states.set(renamed, allowed);
           continue;
         }
         for (const part of parts(changes)) {
@@ -211,13 +213,13 @@ export function findTables(files: readonly SourceFile[]): { tables: Table[]; sta
           if (added) column(altered, added);
           if (removed) {
             tables.get(altered)?.delete(removed);
-            states.delete(`${altered}.${removed}`);
+            states.get(altered)?.delete(removed);
           }
         }
         checks(altered, changes);
       } else if (dropped) {
         tables.delete(dropped);
-        for (const [key, { table }] of states) if (table === dropped) states.delete(key);
+        states.delete(dropped);
       } else if (type) enums.set(type, quoted(values));
     }
   }
@@ -252,7 +254,9 @@ export function findTables(files: readonly SourceFile[]): { tables: Table[]; sta
 
   return {
     tables: [...tables].map(([name, columns]) => ({ name, columns: [...columns] })),
-    states: [...states.values()].filter(({ table }) => tables.has(table)),
+    states: [...states].flatMap(([table, columns]) =>
+      tables.has(table) ? [...columns].map(([column, values]) => ({ table, column, values })) : [],
+    ),
   };
 }
 

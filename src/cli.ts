@@ -21,7 +21,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { createInterface as createPrompt } from 'node:readline/promises';
+import { createInterface as createPrompt, type Interface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { parseArgs, parseEnv } from 'node:util';
 import { post, type Target } from './api.js';
@@ -201,30 +201,56 @@ function isGitSilent(folder: string): boolean {
   }
 }
 
+interface Pressed {
+  name?: string;
+  ctrl?: boolean;
+}
+
+/** Stays open from the first question to the last: in between, the terminal itself would show what is typed. */
+let prompt: Interface | undefined;
+
+/** Asks in the terminal, and shows nothing of the answer. `onKey` is told of each key and the text so far. */
+async function ask(question: string, onKey: (pressed: Pressed, text: string) => void): Promise<string> {
+  const output = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const open = (prompt ??= createPrompt({ input: process.stdin, output, terminal: true }));
+  const listen = (_text: unknown, pressed: Pressed = {}) => onKey(pressed, open.line);
+  process.stdout.write(question);
+  process.stdin.on('keypress', listen);
+  const answer = await open.question('');
+  process.stdin.off('keypress', listen);
+  say();
+  return answer.trim();
+}
+
 async function askForKey(): Promise<string> {
   if (!process.stdin.isTTY) {
     for await (const line of createInterface({ input: process.stdin })) return line.trim();
     return '';
   }
   const asks = 'The key of your app (it stays hidden): ';
-  process.stdout.write(asks);
-  const output = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const prompt = createPrompt({ input: process.stdin, output, terminal: true });
   // A terminal that can paste with Ctrl V never hands it on. The older one of Windows does, and pastes nothing.
-  const noPaste = (_text: unknown, pressed?: { name?: string; ctrl?: boolean }) => {
-    if (pressed?.ctrl && pressed.name === 'v')
+  return ask(asks, ({ ctrl, name }) => {
+    if (ctrl && name === 'v')
       process.stdout.write(`\nCtrl V doesn't work here. Click the right mouse button to paste.\n${asks}`);
-  };
-  process.stdin.on('keypress', noPaste);
-  const key = await prompt.question('');
-  process.stdin.off('keypress', noPaste);
-  prompt.close();
-  say();
-  return key.trim();
+  });
 }
 
+/** Shows only a y or an n. Somebody who saw nothing of the key may paste it again here. */
+async function askToWrite(): Promise<boolean> {
+  let shown = '';
+  const answer = await ask('\nWrite it? (y/n) ', ({ name }, text) => {
+    if (name === 'return' || name === 'enter') return;
+    const letter = /^(y(es?)?|no?)$/i.test(text) ? text.charAt(0) : '';
+    if (letter !== shown) process.stdout.write(shown ? `\b \b${letter}` : letter);
+    shown = letter;
+  });
+  return /^y(es)?$/i.test(answer);
+}
+
+const isInstalled = (folder: string) =>
+  'flowcore-connect' in ((readPackage(folder).dependencies as object | undefined) ?? {});
+
 function install(folder: string): void {
-  if ('flowcore-connect' in ((readPackage(folder).dependencies as object | undefined) ?? {})) return;
   const has = (file: string) => existsSync(join(folder, file));
   const command = has('pnpm-lock.yaml')
     ? 'pnpm add'
@@ -353,26 +379,29 @@ async function init(options: Options) {
     return planned.filter(({ file, content }) => textOf(join(folder, file)) !== content);
   };
   const changes = plan();
+  const installs = !isInstalled(folder);
 
-  if (changes.length === 0) say('Everything is set up already.');
+  if (changes.length === 0 && !installs) say('Everything is set up already.');
   else {
+    const from = (file: string) => relative('', join(folder, file)) || file;
     say('\nThis changes:');
-    for (const { file, what } of changes) say(`  ${relative('', join(folder, file)) || file}  ${what}`);
+    if (installs) say(`  ${from('package.json')} and its lock file  get the package flowcore-connect`);
+    for (const { file, what } of changes) say(`  ${from(file)}  ${what}`);
     if (isGitSilent(folder)) {
       say("\nGit gave no answer here. Check yourself that .env isn't in your repository already.");
     }
     if (!options.yes) {
       if (!process.stdin.isTTY) throw new Stop('Nothing was changed. Add --yes to write without a question');
       say(
-        '\nThen it reads the code of your app and sends what it found: names of routes, fields, tables and errors.',
+        '\nThen it reads the code of your app and sends what it found: names of routes, fields, tables and errors,',
       );
-      say('Never the code itself. To see all of it first: npx flowcore-connect read --preview');
-      const prompt = createPrompt({ input: process.stdin, output: process.stdout });
-      const answer = await prompt.question('\nWrite it? (y/n) ');
-      prompt.close();
-      if (!/^y(es)?$/i.test(answer.trim())) throw new Stop('Nothing was changed');
+      say('and the messages of these errors. Never the code itself.');
+      say('To see all of it first: npx flowcore-connect read --preview');
+      if (!(await askToWrite())) throw new Stop('Nothing was changed');
     }
-    install(folder);
+    // The terminal belongs to the installation now.
+    prompt?.close();
+    if (installs) install(folder);
     // Worked out again: the files may have changed during the question and the installation.
     for (const { file, content } of plan()) save(join(folder, file), content);
   }
@@ -407,4 +436,6 @@ try {
 } catch (error) {
   console.error(error instanceof Stop ? error.message : reasonIn(error));
   process.exitCode = 1;
+} finally {
+  prompt?.close();
 }
