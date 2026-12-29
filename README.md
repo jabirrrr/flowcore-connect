@@ -1,21 +1,26 @@
 # flowcore-connect
 
-Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). It reads the code of your backend and tells FlowCore what it can do: routes, fields, tables, errors and the services it calls. You don't have to describe your app by hand.
+Connects your Express app to FlowCore. It reads the code of your backend and tells FlowCore what it can do: routes, fields, tables, errors and the services it calls. You don't have to describe your app by hand.
 
-**State:** version 0.1, not on npm yet. It reads Express 4 and 5, in JavaScript and TypeScript. FlowCore can't start workflows from your app or call it yet; that comes next.
+**FlowCore** is a web app for building workflows. You put steps such as requests, conditions and waits in order on a page, and FlowCore runs them. If its server stops in the middle, a run goes on from the last saved step.
+
+**You need an account on a FlowCore server.** The code of FlowCore isn't public, so you can't set up a server of your own from this page. Without an account you can still see what this package finds in your code, with [`read --preview`](#by-the-command).
+
+**What it does so far:** this is version 0.1. It reads Express 4 and 5, in JavaScript and TypeScript, and FlowCore shows what it found. FlowCore can't start workflows from your app or call it.
 
 ## Set it up
 
-1. In FlowCore, open **Applications** and add your app. Copy the key.
-2. In the folder of your app, run:
+1. In FlowCore, open **Applications**, press **Connect an app** and choose **With one command**. Copy the key that you get.
+2. In the folder of your app, run this, with the address of your FlowCore. On Windows, use the Command Prompt: with its usual settings, PowerShell refuses to run `npx`.
 
    ```sh
-   npx flowcore-connect init --url https://your-flowcore.example
+   npx --allow-remote=root https://github.com/jabirrrr/flowcore-connect/releases/download/v0.1.0/flowcore-connect-0.1.0.tgz init --url https://your-flowcore.example
    ```
 
-   It asks for the key, shows what it will change, and writes it after your yes:
+   npm asks whether it may download the package. Then the command asks for the key, shows what it will change, and writes it after your yes:
 
    - `package.json` and its lock file get this package, if it isn't installed yet.
+   - `.npmrc` gets the line `allow-remote=root`, if you use npm 12 or newer. [Why](#npm-12)
    - `.env` gets the address and the key. `.gitignore` gets a line, unless Git already ignores that file.
    - The start file of your app gets one line at the top: `import 'flowcore-connect/auto';`
 
@@ -23,13 +28,44 @@ Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). I
 
 3. Start your app as always.
 
-When you changed your code, run `npx flowcore-connect read`.
+Now the package is in your app, and `npx flowcore-connect` is enough there:
 
-When you made a new key in FlowCore, run `npx flowcore-connect init --new-key`. The old one stops working at once.
+- When you changed your code, run `npx flowcore-connect read`.
+- When you made a new key in FlowCore, run `npx flowcore-connect init --new-key`. The old one stops working at once.
 
-These files have to be saved as UTF-8. If one isn't, the command says so and writes nothing.
+If you have just cloned your app, run `npm install` first. Without the package in `node_modules`, `npx` would look for the name on npm, and there it isn't ours.
 
-You need Node.js 20.19 or newer. The package has one dependency, `@babel/parser`, which reads the code. An app that runs never loads it.
+The files that `init` changes have to be saved as UTF-8. If one isn't, the command says so and writes nothing.
+
+You need Node.js 20.19 or newer. The package has one dependency, `@babel/parser`, which reads the code. An app that runs never loads it. npm also installs three small packages that `@babel/parser` asks for, but nothing here loads them. Installing the file of a release runs no script.
+
+## Where it comes from
+
+The package isn't on npm. Each version is a file of a [release on GitHub](https://github.com/jabirrrr/flowcore-connect/releases), and its address holds the version. So always install it with the address, not with the name. A package called `flowcore-connect` on npm isn't ours.
+
+To install it without the command:
+
+```sh
+npm install --allow-remote=root https://github.com/jabirrrr/flowcore-connect/releases/download/v0.1.0/flowcore-connect-0.1.0.tgz
+```
+
+With pnpm, it is `pnpm add` and the same address, without the option. It was tried with npm 10, 11 and 12, and with pnpm 12. The command uses yarn or bun if your app has their lock file, but these two weren't tried.
+
+For a newer version, do the same with its address. `npm update` doesn't find it.
+
+### npm 12
+
+From version 12 on, npm refuses packages from a web address, unless you allow them. That is what `--allow-remote=root` is for. Older versions don't need it, and it does no harm there.
+
+`npm install` and `npm ci` in your app need it too, also on other computers and on your server. So the command puts this line into the `.npmrc` of your app, next to `package.json`:
+
+```ini
+allow-remote=root
+```
+
+`root` allows only addresses that your own `package.json` names. A package that you use still can't bring one from a web address. Commit the file with your app, but first check that it holds no password or token.
+
+If the file says something else about `allow-remote` already, the command leaves it and tells you. If you ran it with an older npm, add the line yourself before you change to npm 12. In a workspace, it belongs into the `.npmrc` at the top.
 
 ## By hand
 
@@ -59,13 +95,13 @@ From your `.env` file, it reads only these three names.
 
 ### By the command
 
-See all of it first. This sends nothing:
+See all of it first. This sends nothing, and doesn't change your app:
 
 ```sh
-npx flowcore-connect read --preview
+npx --allow-remote=root https://github.com/jabirrrr/flowcore-connect/releases/download/v0.1.0/flowcore-connect-0.1.0.tgz read --preview
 ```
 
-It is this, and nothing else:
+If the package is in your app already, `npx flowcore-connect read --preview` does the same. It is this, and nothing else:
 
 - the name and the version of Express in your `package.json`
 - each route: method, address, file and line, the name of its function, the names and types of its fields, and the names in its answer
@@ -118,7 +154,7 @@ Your app isn't affected. `connect` never throws. It takes 5 seconds at most, so 
 
 ## What it can't see
 
-In the code, it can't tell what is only decided while your app runs. It then says that it doesn't know, and doesn't guess. In five backends that somebody wrote for this test without knowing the reader, its first try got every route and every field name right, and 77% of everything together. Those five are in `samples`, and it now knows 99% of them. A backend that is written in yet another way will give less.
+In the code, it can't tell what is only decided while your app runs. It then says that it doesn't know, and doesn't guess. In five backends that somebody wrote for this test without knowing the reader, its first try got every route and every field name right, and 77% of everything together. Those five are in [`samples`](https://github.com/jabirrrr/flowcore-connect/tree/main/samples), and it now knows 99% of them. A backend that is written in yet another way will give less.
 
 - It knows SQL, Prisma, Knex and Mongoose, and checks with Zod, Joi and Yup. With other libraries, it finds the routes, but few tables or fields.
 - Other frameworks, such as NestJS and Fastify, can't be read yet.
@@ -136,6 +172,8 @@ In your running app:
 
 ## Work on it
 
+The code and its tests are [on GitHub](https://github.com/jabirrrr/flowcore-connect).
+
 ```sh
 npm install
 npm run check
@@ -143,6 +181,8 @@ npm run check
 
 `test/connect.samples.json` and `test/backend.samples.json` hold the messages that both sides know. The same files are in the repository of FlowCore. Change both together.
 
+`npm run release-file` checks everything and packs the file for a release. The version stands in `package.json`, and in the addresses on this page.
+
 `samples` holds five small backends. Each `expected.json` was written by reading the code, not with the reader. Don't change one only to make a test pass.
 
-MIT licence.
+[What changed](https://github.com/jabirrrr/flowcore-connect/blob/main/CHANGELOG.md) · [Security](https://github.com/jabirrrr/flowcore-connect/blob/main/SECURITY.md) · MIT licence

@@ -1,7 +1,6 @@
 {
   "name": "flowcore-connect",
   "version": "0.1.0",
-  "private": true,
   "description": "Connects your Node.js app to FlowCore, so that FlowCore knows what it can do",
   "keywords": [
     "flowcore",
@@ -9,6 +8,8 @@
     "automation",
     "express"
   ],
+  "homepage": "https://github.com/jabirrrr/flowcore-connect#readme",
+  "bugs": "https://github.com/jabirrrr/flowcore-connect/issues",
   "license": "MIT",
   "author": "jabirrrr",
   "repository": {
@@ -47,7 +48,8 @@
     "test": "npm run build && npm run test:only",
     "test:only": "node --test test/*.test.js",
     "format": "prettier --write . --log-level warn",
-    "prepack": "npm run build"
+    "prepare": "npm run build",
+    "release-file": "npm run check && node scripts/release-file.mjs"
   },
   "devDependencies": {
     "@babel/types": "^7.29.20",
