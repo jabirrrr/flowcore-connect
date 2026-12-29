@@ -45,7 +45,7 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc",
     "check": "prettier --check . --log-level warn && npm run build && npm run test:only",
     "test": "npm run build && npm run test:only",
-    "test:only": "node --test",
+    "test:only": "node --test test/*.test.js",
     "format": "prettier --write . --log-level warn",
     "prepack": "npm run build"
   },
