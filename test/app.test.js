@@ -53,8 +53,8 @@ function shop(context, { version = 'express4', type = 'module', source = ESM, gi
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
   /** Not spawnSync: it would hold up the stand-in for FlowCore, which lives in this process. */
-  const run = (args, env = {}) => {
-    const child = spawn(process.execPath, args, { cwd: folder, env: { ...clean, ...env } });
+  const run = (args, env = {}, inside = '') => {
+    const child = spawn(process.execPath, args, { cwd: join(folder, inside), env: { ...clean, ...env } });
     running.push(child);
     const app = { child, output: '', port: undefined };
     for (const stream of [child.stdout, child.stderr]) {
@@ -92,8 +92,8 @@ function shop(context, { version = 'express4', type = 'module', source = ESM, gi
     return { status, output: app.output };
   };
   const start = (env) => run(['server.js'], env);
-  const tell = async (args = [], env = {}) => {
-    const app = run([CLI, 'read', ...args], env);
+  const tell = async (args = [], env = {}, inside = '') => {
+    const app = run([CLI, 'read', ...args], env, inside);
     const [status] = await once(app.child, 'close');
     return { status, output: app.output };
   };
@@ -554,6 +554,21 @@ app.listen(0);
     assert.equal(server.requests.length, 0);
     assert.equal((await it.tell([], settings)).status, 0);
     assert.deepEqual(server.requests[0].body, JSON.parse(shown.output));
+  });
+
+  test('uses what the setup has saved in .env, also from a folder inside the app', async (context) => {
+    const server = await flowcore(context);
+    const it = shop(context, { files });
+    await it.init(['--url', server.url, '--environment', 'staging', '--yes']);
+    for (const inside of ['', 'src']) {
+      const { status, output } = await it.tell([], {}, inside);
+      assert.equal(status, 0, output);
+    }
+    const read = server.requests.filter(({ url }) => url.endsWith('/backend'));
+    assert.deepEqual(
+      read.map(({ body }) => body.environment),
+      ['staging', 'staging', 'staging'],
+    );
   });
 
   test('the setup is done also when this part fails', async (context) => {

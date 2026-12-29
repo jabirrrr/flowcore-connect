@@ -289,8 +289,14 @@ function appFolder(): string {
 
 async function read(options: Options) {
   const folder = appFolder();
-  const environment = options.environment ?? readSettings(folder).FLOWCORE_ENVIRONMENT;
-  await tell(folder, { url: options.url }, environment, options.preview);
+  // From the folder of the app: this command itself lies in node_modules.
+  const settings = readSettings(folder);
+  await tell(
+    folder,
+    { apiKey: settings.FLOWCORE_API_KEY, url: options.url ?? settings.FLOWCORE_URL },
+    options.environment ?? settings.FLOWCORE_ENVIRONMENT,
+    options.preview,
+  );
 }
 
 async function init(options: Options) {
