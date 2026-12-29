@@ -1,0 +1,152 @@
+{
+  "app": { "file": "app.js", "export": "module.exports" },
+  "name": "corner-shop-api",
+  "framework": { "name": "express", "version": "^4.19.2" },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": [],
+      "errors": [],
+      "reads": [],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/products",
+      "does": "getAll",
+      "body": [],
+      "query": [
+        { "name": "category", "type": null, "required": false },
+        { "name": "search", "type": null, "required": false }
+      ],
+      "gives": null,
+      "errors": [],
+      "reads": ["products"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/products/:id",
+      "does": "getOne",
+      "body": [],
+      "query": [],
+      "gives": ["id", "name", "category", "price", "stock"],
+      "errors": ["PRODUCT_NOT_FOUND"],
+      "reads": ["products"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/products",
+      "does": "create",
+      "body": [
+        { "name": "name", "type": null, "required": true },
+        { "name": "category", "type": null, "required": false },
+        { "name": "price", "type": "number", "required": true },
+        { "name": "stock", "type": "number", "required": false }
+      ],
+      "query": [],
+      "gives": ["id", "name", "price"],
+      "errors": ["UNAUTHORIZED", "MISSING_FIELDS"],
+      "reads": [],
+      "writes": ["products"],
+      "services": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/products/:id/stock",
+      "does": "updateStock",
+      "body": [{ "name": "stock", "type": "number", "required": true }],
+      "query": [],
+      "gives": ["id", "stock"],
+      "errors": ["UNAUTHORIZED", "INVALID_STOCK", "PRODUCT_NOT_FOUND"],
+      "reads": [],
+      "writes": ["products"],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/orders",
+      "does": "create",
+      "body": [
+        { "name": "customer_name", "type": null, "required": true },
+        { "name": "customer_email", "type": null, "required": true },
+        { "name": "note", "type": null, "required": false },
+        { "name": "items", "type": "array", "required": true }
+      ],
+      "query": [],
+      "gives": ["id", "status", "total"],
+      "errors": ["MISSING_FIELDS", "EMPTY_ORDER", "OUT_OF_STOCK"],
+      "reads": ["products"],
+      "writes": ["products", "orders", "order_items"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/orders",
+      "does": "getAll",
+      "body": [],
+      "query": [{ "name": "status", "type": null, "required": false }],
+      "gives": ["count", "orders"],
+      "errors": ["UNAUTHORIZED"],
+      "reads": ["orders"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/orders/:id",
+      "does": "getOne",
+      "body": [],
+      "query": [],
+      "gives": ["order", "items"],
+      "errors": ["ORDER_NOT_FOUND"],
+      "reads": ["orders", "order_items", "products"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "PUT",
+      "path": "/api/orders/:id/status",
+      "does": "updateStatus",
+      "body": [{ "name": "status", "type": "string", "required": true }],
+      "query": [],
+      "gives": ["id", "status"],
+      "errors": ["UNAUTHORIZED", "INVALID_STATUS", "ORDER_NOT_FOUND"],
+      "reads": ["orders"],
+      "writes": ["orders"],
+      "services": []
+    }
+  ],
+  "unreadableRoutes": 0,
+  "errors": [
+    { "name": "NOT_FOUND", "status": 404, "message": null },
+    { "name": "UNAUTHORIZED", "status": 401, "message": null },
+    { "name": "SERVER_ERROR", "status": 500, "message": null },
+    { "name": "PRODUCT_NOT_FOUND", "status": 404, "message": null },
+    { "name": "MISSING_FIELDS", "status": 400, "message": null },
+    { "name": "INVALID_STOCK", "status": 400, "message": null },
+    { "name": "ORDER_NOT_FOUND", "status": 404, "message": null },
+    { "name": "EMPTY_ORDER", "status": 400, "message": null },
+    { "name": "OUT_OF_STOCK", "status": 409, "message": "Not enough stock" },
+    { "name": "INVALID_STATUS", "status": 400, "message": null }
+  ],
+  "tables": [
+    { "name": "products", "columns": ["id", "name", "category", "price", "stock"] },
+    {
+      "name": "orders",
+      "columns": ["id", "customer_name", "customer_email", "note", "status", "total", "created_at"]
+    },
+    { "name": "order_items", "columns": ["id", "order_id", "product_id", "quantity", "price"] }
+  ],
+  "states": [{ "table": "orders", "column": "status", "values": ["new", "paid", "shipped", "cancelled"] }],
+  "services": [],
+  "jobs": []
+}

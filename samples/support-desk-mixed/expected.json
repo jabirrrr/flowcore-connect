@@ -1,0 +1,151 @@
+{
+  "app": { "file": "src/app.js", "export": "default" },
+  "name": "helpdesk",
+  "framework": { "name": "express", "version": "^4.21.0" },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["up"],
+      "errors": [],
+      "reads": [],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/ping",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["up"],
+      "errors": [],
+      "reads": [],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/tickets",
+      "does": "listTickets",
+      "body": [],
+      "query": [
+        { "name": "status", "type": null, "required": false },
+        { "name": "assignee", "type": null, "required": false },
+        { "name": "page", "type": "number", "required": false }
+      ],
+      "gives": ["page", "tickets"],
+      "errors": ["NOT_ALLOWED"],
+      "reads": ["Ticket"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/tickets",
+      "does": "openTicket",
+      "body": [
+        { "name": "email", "type": null, "required": true },
+        { "name": "name", "type": null, "required": false },
+        { "name": "subject", "type": null, "required": true },
+        { "name": "text", "type": null, "required": true }
+      ],
+      "query": [],
+      "gives": ["id", "status"],
+      "errors": ["MISSING_FIELDS"],
+      "reads": ["Customer"],
+      "writes": ["Customer", "Ticket"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/tickets/:id",
+      "does": "getTicket",
+      "body": [],
+      "query": [],
+      "gives": ["ticket"],
+      "errors": ["TICKET_NOT_FOUND"],
+      "reads": ["Ticket", "Customer"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/tickets/:id/replies",
+      "does": "addReply",
+      "body": [
+        { "name": "text", "type": "string", "required": true },
+        { "name": "author", "type": "string", "required": false }
+      ],
+      "query": [],
+      "gives": ["replies"],
+      "errors": ["MISSING_FIELDS", "TICKET_NOT_FOUND", "TICKET_CLOSED"],
+      "reads": ["Ticket"],
+      "writes": ["Ticket"],
+      "services": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tickets/:id",
+      "does": "changeTicket",
+      "body": [
+        { "name": "status", "type": "string", "required": false },
+        { "name": "assignee", "type": null, "required": false }
+      ],
+      "query": [],
+      "gives": ["ticket"],
+      "errors": ["NOT_ALLOWED", "UNKNOWN_STATUS", "TICKET_NOT_FOUND"],
+      "reads": ["Ticket"],
+      "writes": ["Ticket"],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/billing/checkout",
+      "does": "startCheckout",
+      "body": [
+        { "name": "email", "type": null, "required": true },
+        { "name": "plan", "type": "string", "required": true }
+      ],
+      "query": [],
+      "gives": ["url"],
+      "errors": ["MISSING_FIELDS", "UNKNOWN_PLAN", "CUSTOMER_NOT_FOUND"],
+      "reads": ["Customer"],
+      "writes": [],
+      "services": ["api.stripe.com"]
+    },
+    {
+      "method": "GET",
+      "path": "/api/cron/close-stale",
+      "does": "closeStaleTickets",
+      "body": [],
+      "query": [],
+      "gives": ["closed"],
+      "errors": ["NOT_ALLOWED"],
+      "reads": [],
+      "writes": ["Ticket"],
+      "services": []
+    }
+  ],
+  "unreadableRoutes": 1,
+  "errors": [
+    { "name": "MISSING_FIELDS", "status": 400, "message": "Some fields are missing" },
+    { "name": "UNKNOWN_STATUS", "status": 400, "message": "This status does not exist" },
+    { "name": "NOT_ALLOWED", "status": 403, "message": "You are not allowed to do this" },
+    { "name": "TICKET_NOT_FOUND", "status": 404, "message": "We could not find this ticket" },
+    { "name": "TICKET_CLOSED", "status": 409, "message": "This ticket is already closed" },
+    { "name": "SERVER_ERROR", "status": 500, "message": "Something broke on our side" },
+    { "name": "UNKNOWN_PLAN", "status": 400, "message": "This plan does not exist" },
+    { "name": "CUSTOMER_NOT_FOUND", "status": 404, "message": "We could not find this customer" }
+  ],
+  "tables": [
+    { "name": "Customer", "columns": ["email", "name", "stripeId"] },
+    { "name": "Ticket", "columns": ["subject", "status", "assignee", "customer", "replies", "updatedAt"] }
+  ],
+  "states": [{ "table": "Ticket", "column": "status", "values": ["open", "waiting", "closed"] }],
+  "services": ["api.stripe.com"],
+  "jobs": [{ "schedule": "0 3 * * *", "path": "/api/cron/close-stale" }]
+}

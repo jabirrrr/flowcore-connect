@@ -1,0 +1,17 @@
+{
+  "name": "helpdesk",
+  "version": "3.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vercel dev",
+    "test": "node --test tests"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "mongoose": "^8.6.0",
+    "stripe": "^16.12.0"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}

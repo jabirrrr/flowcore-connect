@@ -1,0 +1,170 @@
+{
+  "app": { "file": "src/app.js", "export": "createApp" },
+  "name": "evening-school-backend",
+  "framework": { "name": "express", "version": "^5.1.0" },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["ok"],
+      "errors": [],
+      "reads": [],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/schools",
+      "does": "listSchools",
+      "body": [],
+      "query": [],
+      "gives": ["schools"],
+      "errors": [],
+      "reads": ["schools"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/schools",
+      "does": "addSchool",
+      "body": [
+        { "name": "name", "type": null, "required": true },
+        { "name": "city", "type": null, "required": true }
+      ],
+      "query": [],
+      "gives": ["id", "name"],
+      "errors": ["TEACHERS_ONLY", "FIELDS_MISSING"],
+      "reads": [],
+      "writes": ["schools"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/schools/:schoolId/courses",
+      "does": null,
+      "body": [],
+      "query": [{ "name": "level", "type": null, "required": false }],
+      "gives": ["courses", "school"],
+      "errors": ["SCHOOL_NOT_FOUND"],
+      "reads": ["schools", "courses"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/schools/:schoolId/courses",
+      "does": null,
+      "body": [
+        { "name": "title", "type": null, "required": true },
+        { "name": "seats", "type": "number", "required": true },
+        { "name": "level", "type": "string", "required": false }
+      ],
+      "query": [],
+      "gives": ["id", "title", "seats", "level"],
+      "errors": ["SCHOOL_NOT_FOUND", "TEACHERS_ONLY", "FIELDS_MISSING", "INVALID_SEATS"],
+      "reads": ["schools"],
+      "writes": ["courses"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/schools/:schoolId/courses/:courseId",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["id", "school_id", "title", "seats", "level", "lessons"],
+      "errors": ["SCHOOL_NOT_FOUND", "COURSE_NOT_FOUND"],
+      "reads": ["schools", "courses", "lessons"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/schools/:schoolId/courses/:courseId/lessons",
+      "does": null,
+      "body": [
+        { "name": "title", "type": null, "required": true },
+        { "name": "videoId", "type": null, "required": true }
+      ],
+      "query": [],
+      "gives": ["title", "seconds"],
+      "errors": [
+        "SCHOOL_NOT_FOUND",
+        "TEACHERS_ONLY",
+        "FIELDS_MISSING",
+        "COURSE_NOT_FOUND",
+        "VIDEO_SERVICE_FAILED"
+      ],
+      "reads": ["schools", "courses"],
+      "writes": ["lessons"],
+      "services": ["api.vimeo.com"]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/schools/:schoolId/courses/:courseId/enrolments",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["enrolments"],
+      "errors": ["SCHOOL_NOT_FOUND", "TEACHERS_ONLY"],
+      "reads": ["schools", "enrolments"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/schools/:schoolId/courses/:courseId/enrolments",
+      "does": null,
+      "body": [
+        { "name": "name", "type": null, "required": true },
+        { "name": "email", "type": null, "required": true }
+      ],
+      "query": [],
+      "gives": ["id", "status"],
+      "errors": ["SCHOOL_NOT_FOUND", "FIELDS_MISSING", "COURSE_NOT_FOUND", "COURSE_FULL"],
+      "reads": ["schools", "courses", "enrolments"],
+      "writes": ["enrolments"],
+      "services": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/schools/:schoolId/courses/:courseId/enrolments/:enrolmentId",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": [],
+      "errors": ["SCHOOL_NOT_FOUND", "ENROLMENT_NOT_FOUND"],
+      "reads": ["schools"],
+      "writes": ["enrolments"],
+      "services": []
+    }
+  ],
+  "unreadableRoutes": 0,
+  "errors": [
+    { "name": "INTERNAL", "status": 500, "message": "Unexpected error" },
+    { "name": "TEACHERS_ONLY", "status": 403, "message": "Only teachers can do this" },
+    { "name": "FIELDS_MISSING", "status": 400, "message": null },
+    { "name": "SCHOOL_NOT_FOUND", "status": 404, "message": "No such school" },
+    { "name": "COURSE_NOT_FOUND", "status": 404, "message": "No such course at this school" },
+    { "name": "INVALID_SEATS", "status": 422, "message": "Seats has to be a whole number above zero" },
+    { "name": "VIDEO_SERVICE_FAILED", "status": 502, "message": "The video service did not answer" },
+    { "name": "COURSE_FULL", "status": 409, "message": "This course is full" },
+    { "name": "ENROLMENT_NOT_FOUND", "status": 404, "message": "No such enrolment" }
+  ],
+  "tables": [
+    { "name": "schools", "columns": ["id", "name", "city"] },
+    { "name": "courses", "columns": ["id", "school_id", "title", "seats", "level"] },
+    { "name": "lessons", "columns": ["id", "course_id", "title", "video_id", "seconds"] },
+    { "name": "enrolments", "columns": ["id", "course_id", "student_name", "student_email", "status"] }
+  ],
+  "states": [
+    { "table": "courses", "column": "level", "values": ["beginner", "advanced"] },
+    { "table": "enrolments", "column": "status", "values": ["active", "dropped"] }
+  ],
+  "services": ["api.vimeo.com"],
+  "jobs": []
+}

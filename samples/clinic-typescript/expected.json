@@ -1,0 +1,169 @@
+{
+  "app": { "file": "src/app.ts", "export": "app" },
+  "name": "@riverside/clinic-api",
+  "framework": { "name": "express", "version": "^5.0.1" },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["status"],
+      "errors": [],
+      "reads": [],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/doctors",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["doctors"],
+      "errors": [],
+      "reads": ["Doctor"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/patients",
+      "does": "list",
+      "body": [],
+      "query": [
+        { "name": "search", "type": "string", "required": false },
+        { "name": "page", "type": "number", "required": false }
+      ],
+      "gives": ["data", "page", "total"],
+      "errors": ["VALIDATION_ERROR"],
+      "reads": ["Patient"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/patients",
+      "does": "create",
+      "body": [
+        { "name": "fullName", "type": "string", "required": true },
+        { "name": "email", "type": "string", "required": true },
+        { "name": "phone", "type": "string", "required": false },
+        { "name": "birthDate", "type": "date", "required": true }
+      ],
+      "query": [],
+      "gives": ["id", "fullName", "email", "phone", "birthDate"],
+      "errors": ["VALIDATION_ERROR", "EMAIL_IN_USE"],
+      "reads": ["Patient"],
+      "writes": ["Patient"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/patients/:id",
+      "does": "getById",
+      "body": [],
+      "query": [],
+      "gives": ["id", "fullName", "email", "phone", "birthDate", "appointments"],
+      "errors": ["PATIENT_NOT_FOUND"],
+      "reads": ["Patient", "Appointment"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/patients/:id",
+      "does": "update",
+      "body": [
+        { "name": "fullName", "type": "string", "required": false },
+        { "name": "email", "type": "string", "required": false },
+        { "name": "phone", "type": "string", "required": false },
+        { "name": "birthDate", "type": "date", "required": false }
+      ],
+      "query": [],
+      "gives": ["updated"],
+      "errors": ["VALIDATION_ERROR", "PATIENT_NOT_FOUND"],
+      "reads": [],
+      "writes": ["Patient"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/appointments",
+      "does": "list",
+      "body": [],
+      "query": [
+        { "name": "doctorId", "type": "string", "required": false },
+        { "name": "status", "type": "string", "required": false }
+      ],
+      "gives": ["appointments"],
+      "errors": ["VALIDATION_ERROR"],
+      "reads": ["Appointment", "Patient"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/appointments",
+      "does": "book",
+      "body": [
+        { "name": "patientId", "type": "string", "required": true },
+        { "name": "doctorId", "type": "string", "required": true },
+        { "name": "startsAt", "type": "date", "required": true },
+        { "name": "reason", "type": "string", "required": false }
+      ],
+      "query": [],
+      "gives": ["id", "startsAt", "reason", "status", "patientId", "doctorId"],
+      "errors": ["VALIDATION_ERROR", "DOCTOR_NOT_FOUND", "PATIENT_NOT_FOUND", "SLOT_TAKEN"],
+      "reads": ["Doctor", "Patient", "Appointment"],
+      "writes": ["Appointment"],
+      "services": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/appointments/:id/reschedule",
+      "does": "reschedule",
+      "body": [{ "name": "startsAt", "type": "date", "required": true }],
+      "query": [],
+      "gives": ["id", "startsAt"],
+      "errors": ["VALIDATION_ERROR", "APPOINTMENT_NOT_FOUND", "APPOINTMENT_CLOSED", "SLOT_TAKEN"],
+      "reads": ["Appointment"],
+      "writes": ["Appointment"],
+      "services": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/appointments/:id",
+      "does": "cancel",
+      "body": [],
+      "query": [],
+      "gives": [],
+      "errors": ["APPOINTMENT_NOT_FOUND", "APPOINTMENT_CLOSED"],
+      "reads": ["Appointment"],
+      "writes": ["Appointment"],
+      "services": []
+    }
+  ],
+  "unreadableRoutes": 0,
+  "errors": [
+    { "name": "VALIDATION_ERROR", "status": 400, "message": "Invalid request" },
+    { "name": "INTERNAL_ERROR", "status": 500, "message": "Something went wrong" },
+    { "name": "PATIENT_NOT_FOUND", "status": 404, "message": "Patient not found" },
+    { "name": "EMAIL_IN_USE", "status": 409, "message": "A patient with this email already exists" },
+    { "name": "DOCTOR_NOT_FOUND", "status": 404, "message": "Doctor not found" },
+    { "name": "SLOT_TAKEN", "status": 409, "message": "The doctor already has an appointment at this time" },
+    { "name": "APPOINTMENT_NOT_FOUND", "status": 404, "message": "Appointment not found" },
+    { "name": "APPOINTMENT_CLOSED", "status": 409, "message": "This appointment can no longer be changed" }
+  ],
+  "tables": [
+    { "name": "Doctor", "columns": ["id", "name", "specialty", "active"] },
+    { "name": "Patient", "columns": ["id", "fullName", "email", "phone", "birthDate"] },
+    { "name": "Appointment", "columns": ["id", "startsAt", "reason", "status", "patientId", "doctorId"] }
+  ],
+  "states": [
+    { "table": "Appointment", "column": "status", "values": ["SCHEDULED", "COMPLETED", "CANCELLED"] }
+  ],
+  "services": [],
+  "jobs": []
+}

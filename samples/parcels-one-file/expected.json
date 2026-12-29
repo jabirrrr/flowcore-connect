@@ -1,0 +1,153 @@
+{
+  "app": { "file": "index.js", "export": "module.exports" },
+  "name": "parcel-runner",
+  "framework": { "name": "express", "version": "^4.18.2" },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/status",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["ok", "uptime"],
+      "errors": [],
+      "reads": [],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/couriers",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": null,
+      "errors": [],
+      "reads": ["couriers"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/zones",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": null,
+      "errors": [],
+      "reads": ["zones"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/couriers",
+      "does": null,
+      "body": [
+        { "name": "name", "type": null, "required": true },
+        { "name": "phone", "type": null, "required": false }
+      ],
+      "query": [],
+      "gives": ["id"],
+      "errors": [],
+      "reads": [],
+      "writes": ["couriers"],
+      "services": []
+    },
+    {
+      "method": "GET",
+      "path": "/parcels",
+      "does": null,
+      "body": [],
+      "query": [
+        { "name": "status", "type": null, "required": false },
+        { "name": "courier", "type": "number", "required": false }
+      ],
+      "gives": ["parcels"],
+      "errors": [],
+      "reads": ["parcels"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/parcels",
+      "does": null,
+      "body": [
+        { "name": "recipient", "type": "string", "required": true },
+        { "name": "address", "type": "string", "required": true },
+        { "name": "weight", "type": "number", "required": true },
+        { "name": "courier_id", "type": "number", "required": false }
+      ],
+      "query": [],
+      "gives": ["code", "lat", "lon"],
+      "errors": [],
+      "reads": [],
+      "writes": ["parcels"],
+      "services": ["nominatim.openstreetmap.org"]
+    },
+    {
+      "method": "GET",
+      "path": "/parcels/:code",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["code", "status", "courier"],
+      "errors": [],
+      "reads": ["parcels", "couriers"],
+      "writes": [],
+      "services": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/parcels/:code",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": [],
+      "errors": [],
+      "reads": [],
+      "writes": ["parcels"],
+      "services": []
+    },
+    {
+      "method": "POST",
+      "path": "/parcels/:code/delivered",
+      "does": null,
+      "body": [],
+      "query": [],
+      "gives": ["success"],
+      "errors": [],
+      "reads": [],
+      "writes": ["parcels"],
+      "services": []
+    }
+  ],
+  "unreadableRoutes": 0,
+  "errors": [],
+  "tables": [
+    { "name": "couriers", "columns": ["id", "name", "phone"] },
+    { "name": "zones", "columns": ["id", "name", "fee"] },
+    {
+      "name": "parcels",
+      "columns": [
+        "id",
+        "code",
+        "recipient",
+        "address",
+        "weight",
+        "lat",
+        "lon",
+        "courier_id",
+        "status",
+        "created_at"
+      ]
+    }
+  ],
+  "states": [{ "table": "parcels", "column": "status", "values": ["waiting", "on_the_way", "delivered"] }],
+  "services": ["nominatim.openstreetmap.org", "api.open-meteo.com"],
+  "jobs": [
+    { "schedule": "0 7 * * *", "path": null },
+    { "schedule": "30 17 * * 1-5", "path": null }
+  ]
+}
