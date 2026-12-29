@@ -20,6 +20,8 @@ Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). F
 
 3. Start your app as always.
 
+When you made a new key in FlowCore, run `npx flowcore-connect init --new-key`. The old one stops working at once.
+
 You need Node.js 20.19 or newer. The package has no dependencies.
 
 ## By hand

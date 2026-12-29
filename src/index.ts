@@ -178,7 +178,8 @@ function reasonOf(error: unknown): string {
 function refusal(status: number, answer: Body | undefined): string {
   const { message, details } = answer?.error ?? {};
   if (typeof message !== 'string') return `the address answered with status ${status}, not as FlowCore does`;
-  if (status === 401) return "FlowCore doesn't know this key. It may have been replaced or removed";
+  if (status === 401)
+    return "FlowCore doesn't know this key. It may have been replaced or removed. To give your app a new one: npx flowcore-connect init --new-key";
   const [first] = Array.isArray(details) ? details : [];
   return first ? `${message} (${String(first.path)}: ${String(first.message)})` : message;
 }

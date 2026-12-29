@@ -19,6 +19,7 @@ It asks for the key of your app, shows what it will change, and writes it after 
   --url          where FlowCore runs, such as https://flowcore.example.com
   --environment  ${ENVIRONMENTS.join(', ')}. A key for another one is refused then
   --entry        the start file of your app, if it can't be found
+  --new-key      asks for a key, also when .env has one already
   --yes          don't ask before writing
 `;
 
@@ -122,7 +123,15 @@ function install(folder: string): void {
   if (status !== 0) throw new Stop('The package could not be installed. Nothing else was changed');
 }
 
-async function init(options: { url?: string; environment?: string; entry?: string; yes?: boolean }) {
+interface Options {
+  url?: string;
+  environment?: string;
+  entry?: string;
+  'new-key'?: boolean;
+  yes?: boolean;
+}
+
+async function init(options: Options) {
   const folder = projectFolder(process.cwd());
   const { name, dependencies = {} } = readPackage(folder) as { name?: string; dependencies?: object };
   if (!existsSync(join(folder, 'package.json'))) {
@@ -141,7 +150,11 @@ async function init(options: { url?: string; environment?: string; entry?: strin
   if (!existsSync(join(folder, entry))) throw new Stop(`${entry} doesn't exist`);
 
   say(`Connecting ${name ?? 'your app'} to ${url}`);
-  const key = settings.FLOWCORE_API_KEY ?? (await askForKey());
+  const saved = options['new-key'] ? undefined : settings.FLOWCORE_API_KEY;
+  // As many characters as the page Applications shows, so that people can compare.
+  if (saved)
+    say(`Using the key that is already there, ${saved.slice(0, 10)}… For another one, add --new-key`);
+  const key = saved ?? (await askForKey());
   if (!KEY_PATTERN.test(key)) {
     throw new Stop(
       'This is not an app key. Copy it from the page Applications in FlowCore. It begins with fcapp_',
@@ -191,6 +204,7 @@ try {
       url: { type: 'string' },
       environment: { type: 'string' },
       entry: { type: 'string' },
+      'new-key': { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
       help: { type: 'boolean', short: 'h' },
     },

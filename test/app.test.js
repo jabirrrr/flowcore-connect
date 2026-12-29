@@ -127,7 +127,19 @@ describe('the setup command', () => {
     const { status, output } = await it.init([], '');
     assert.equal(status, 0);
     assert.match(output, /set up already/);
+    assert.match(output, new RegExp(`already there, ${KEY.slice(0, 10)}…`));
     assert.deepEqual([it.read('.env'), it.read('server.js')], [env, source]);
+  });
+
+  test('takes a new key only when asked to', async (context) => {
+    const old = `fcapp_${'o'.repeat(43)}`;
+    const it = shop(context, { files: { '.env': `FLOWCORE_API_KEY=${old}\nA=1\n` } });
+    const args = ['--url', 'http://127.0.0.1:9', '--yes'];
+    assert.equal((await it.init(args)).status, 0);
+    assert.match(it.read('.env'), new RegExp(`^FLOWCORE_API_KEY=${old}\nA=1\n`));
+    assert.equal((await it.init([...args, '--new-key'])).status, 0);
+    assert.match(it.read('.env'), new RegExp(`^FLOWCORE_API_KEY=${KEY}\nA=1\n`));
+    assert.ok(!it.read('.env').includes(old));
   });
 
   for (const [name, shopOptions, args, input, reason] of [
