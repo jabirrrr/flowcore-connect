@@ -49,10 +49,11 @@ export function clean(found: Backend): Backend {
     found.routes.map(route).filter(({ path, at }) => isPath(path) && isPath(at)),
     LIMITS.routes,
   );
+  const version = found.framework?.version;
   const unread = found.unreadableRoutes + found.routes.length - routes.length;
   return {
     name: found.name && isName(found.name) ? found.name : null,
-    framework: found.framework,
+    framework: found.framework && { name: 'express', version: version && isName(version) ? version : null },
     files: found.files,
     routes,
     unreadableRoutes: Math.min(unread, LIMITS.routes),
