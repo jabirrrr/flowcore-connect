@@ -13,4 +13,4 @@ What this package promises:
 - **It only reads.** It calls no handler, changes no route and sends nothing that FlowCore asked for.
 - **What a server answers is only text.** It reads 64 KB at most, and takes out control characters before it writes a line to your log.
 - **The setup command** installs this package if it is missing, which changes `package.json` and its lock file, and writes to `.env`, `.gitignore` and the start file of your app. It does this after your yes. What you type at its questions is never shown, except a `y` or an `n`. Apart from the installation, it never writes a file outside of your app or in `node_modules`, except where `.env` is a link. It stops if Git keeps your `.env`. If Git can't answer, it can't know that, so look yourself.
-- **One dependency:** `@babel/parser`, in one fixed version. Only the command loads it, never your running app.
+- **One dependency:** `@babel/parser`, in one fixed version. Only the command loads it, never your running app. `@babel/parser` asks for `@babel/types`, which brings two more. Their versions aren't fixed here, but they are never loaded. None of these packages runs a script when it is installed.

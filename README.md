@@ -1,19 +1,23 @@
 # flowcore-connect
 
-Connects your Node.js app to [FlowCore](https://github.com/jabirrrr/FlowCore). It reads the code of your backend and tells FlowCore what it can do: routes, fields, tables, errors and the services it calls. You don't have to describe your app by hand.
+Connects your Express app to FlowCore. It reads the code of your backend and tells FlowCore what it can do: routes, fields, tables, errors and the services it calls. You don't have to describe your app by hand.
 
-**State:** version 0.1, not on npm yet. It reads Express 4 and 5, in JavaScript and TypeScript. FlowCore can't start workflows from your app or call it yet; that comes next.
+**FlowCore** is a web app for building workflows. You put steps such as requests, conditions and waits in order on a page, and FlowCore runs them. If its server stops in the middle, a run goes on from the last saved step.
+
+**You need an account on a FlowCore server.** The code of FlowCore isn't public, so you can't set up a server of your own from this page. Without an account you can still see what this package finds in your code, with [`read --preview`](#by-the-command).
+
+**What it does so far:** this is version 0.1. It reads Express 4 and 5, in JavaScript and TypeScript, and FlowCore shows what it found. FlowCore can't start workflows from your app or call it.
 
 ## Set it up
 
-1. In FlowCore, open **Applications** and add your app. Copy the key.
-2. In the folder of your app, run:
+1. In FlowCore, open **Applications**, press **Connect an app** and choose **With one command**. Copy the key that you get.
+2. In the folder of your app, run this, with the address of your FlowCore. On Windows, use the Command Prompt: with its usual settings, PowerShell refuses to run `npx`.
 
    ```sh
    npx flowcore-connect init --url https://your-flowcore.example
    ```
 
-   It asks for the key, shows what it will change, and writes it after your yes:
+   If the package isn't in your app yet, npm asks whether it may download it. Then the command asks for the key, shows what it will change, and writes it after your yes:
 
    - `package.json` and its lock file get this package, if it isn't installed yet.
    - `.env` gets the address and the key. `.gitignore` gets a line, unless Git already ignores that file.
@@ -29,7 +33,7 @@ When you made a new key in FlowCore, run `npx flowcore-connect init --new-key`. 
 
 These files have to be saved as UTF-8. If one isn't, the command says so and writes nothing.
 
-You need Node.js 20.19 or newer. The package has one dependency, `@babel/parser`, which reads the code. An app that runs never loads it.
+You need Node.js 20.19 or newer. The package has one dependency, `@babel/parser`, which reads the code. An app that runs never loads it. npm also installs three small packages that `@babel/parser` asks for, but nothing here loads them. Installing runs no script.
 
 ## By hand
 
@@ -118,7 +122,7 @@ Your app isn't affected. `connect` never throws. It takes 5 seconds at most, so 
 
 ## What it can't see
 
-In the code, it can't tell what is only decided while your app runs. It then says that it doesn't know, and doesn't guess. In five backends that somebody wrote for this test without knowing the reader, its first try got every route and every field name right, and 77% of everything together. Those five are in `samples`, and it now knows 99% of them. A backend that is written in yet another way will give less.
+In the code, it can't tell what is only decided while your app runs. It then says that it doesn't know, and doesn't guess. In five backends that somebody wrote for this test without knowing the reader, its first try got every route and every field name right, and 77% of everything together. Those five are in [`samples`](https://github.com/jabirrrr/flowcore-connect/tree/main/samples), and it now knows 99% of them. A backend that is written in yet another way will give less.
 
 - It knows SQL, Prisma, Knex and Mongoose, and checks with Zod, Joi and Yup. With other libraries, it finds the routes, but few tables or fields.
 - Other frameworks, such as NestJS and Fastify, can't be read yet.
@@ -136,6 +140,8 @@ In your running app:
 
 ## Work on it
 
+The code and its tests are [on GitHub](https://github.com/jabirrrr/flowcore-connect).
+
 ```sh
 npm install
 npm run check
@@ -145,4 +151,4 @@ npm run check
 
 `samples` holds five small backends. Each `expected.json` was written by reading the code, not with the reader. Don't change one only to make a test pass.
 
-MIT licence.
+[What changed](https://github.com/jabirrrr/flowcore-connect/blob/main/CHANGELOG.md) · [Security](https://github.com/jabirrrr/flowcore-connect/blob/main/SECURITY.md) · MIT licence
